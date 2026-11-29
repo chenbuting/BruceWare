@@ -428,12 +428,12 @@ function AuditLine({
 
 function AskTurnView({
   turn,
-  isLast,
+  sourcesOpen,
   onOpenCitation,
   onOpenSources,
 }: {
   turn: AskTurn;
-  isLast: boolean;
+  sourcesOpen: boolean;
   onOpenCitation: (id: number) => void;
   onOpenSources: () => void;
 }) {
@@ -498,7 +498,7 @@ function AskTurnView({
                   <span className="truncate">{hit.title}</span>
                 </button>
               ))}
-              {isLast && citations.length > shown.length ? (
+              {citations.length > shown.length ? (
                 <button type="button" className="underline hover:text-[var(--text)]" onClick={onOpenSources}>
                   全部 {citations.length} 条出处
                 </button>
@@ -506,6 +506,15 @@ function AskTurnView({
               {searchLabel ? <span>{searchLabel}</span> : null}
               {turn.result.wiki_update_hint ? <span>{turn.result.wiki_update_hint}</span> : null}
             </div>
+          ) : null}
+          {!turn.streaming && citations.length ? (
+            <button
+              type="button"
+              className={`mt-2 text-[12px] underline ${sourcesOpen ? "text-[var(--ok)]" : "text-[var(--muted)] hover:text-[var(--text)]"}`}
+              onClick={onOpenSources}
+            >
+              本轮出处 {citations.length}
+            </button>
           ) : null}
           <AuditLine audit={turn.result.audit} citations={citations} onOpenCitation={onOpenCitation} />
         </div>
@@ -630,6 +639,8 @@ export function KbPage() {
   const [pageTab, setPageTab] = useState<"files" | "ask">("files");
   // 右栏：卷宗（预览）或本轮出处。readerBack 控制「返回出处」。
   const [readerSources, setReaderSources] = useState(false);
+  // 右栏出处对应哪一问。不写死最后一问，点哪一问就看哪一问。
+  const [sourceIndex, setSourceIndex] = useState<number | null>(null);
   const [readerBack, setReaderBack] = useState(false);
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<"basic" | "answer" | "index" | "vision" | "wiki" | "audit" | "summary">("basic");
@@ -869,6 +880,8 @@ export function KbPage() {
     setAskTurns(draft.turns);
     setAsking(draft.asking);
     setQuestion(draft.question);
+    setSourceIndex(null);
+    setReaderSources(false);
   }
 
   function abortJob(key: string, restoreQuestion: boolean) {
@@ -1082,10 +1095,14 @@ export function KbPage() {
       setAskTurns(existing.turns);
       setAsking(existing.asking);
       setQuestion(existing.question);
+      setSourceIndex(null);
+      setReaderSources(false);
       if (existing.asking) return;
     } else {
       setSessionId(id);
       setAsking(false);
+      setSourceIndex(null);
+      setReaderSources(false);
     }
     fetchKbSession(id)
       .then((data) => {
@@ -1124,9 +1141,10 @@ export function KbPage() {
     setPreview(item);
   }
 
-  function openSources() {
-    const hits = askTurns[askTurns.length - 1]?.result.citations || [];
+  function openSources(index: number) {
+    const hits = askTurns[index]?.result.citations || [];
     if (!hits.length) return;
+    setSourceIndex(index);
     setPreview(null);
     setReaderBack(false);
     setReaderSources(true);
@@ -1145,6 +1163,7 @@ export function KbPage() {
     setPreview(null);
     setReaderSources(false);
     setReaderBack(false);
+    setSourceIndex(null);
     setAskTurns([]);
     setSessionId(null);
     setAsking(false);
@@ -1388,8 +1407,11 @@ export function KbPage() {
 
   const hereFolders = childFolders(folders, folderId);
   const searching = Boolean(query.trim() || tag.trim());
-  const sourceHits = askTurns[askTurns.length - 1]?.result.citations || [];
-  const holdSources = !!askTurns[askTurns.length - 1]?.result.hold_images;
+  const shownSourceIndex =
+    sourceIndex != null && askTurns[sourceIndex]?.result.citations?.length ? sourceIndex : askTurns.length - 1;
+  const sourceTurn = shownSourceIndex >= 0 ? askTurns[shownSourceIndex] : undefined;
+  const sourceHits = sourceTurn?.result.citations || [];
+  const holdSources = !!sourceTurn?.result.hold_images;
   const askTitle = sessions.find((item) => item.id === sessionId)?.title || askTurns[0]?.question || "新对话";
 
   return (
@@ -1629,7 +1651,7 @@ export function KbPage() {
             </div>
             <div className="ml-auto flex items-center gap-2">
               {pageTab === "ask" && sourceHits.length ? (
-                <button type="button" className={btnClass} onClick={openSources}>
+                <button type="button" className={btnClass} onClick={() => openSources(shownSourceIndex)}>
                   本轮出处 {sourceHits.length}
                 </button>
               ) : null}
@@ -1795,9 +1817,12 @@ export function KbPage() {
                         <AskTurnView
                           key={`${index}-${turn.question}`}
                           turn={turn}
-                          isLast={index === askTurns.length - 1}
-                          onOpenCitation={onOpenCitation}
-                          onOpenSources={openSources}
+                          sourcesOpen={readerSources && shownSourceIndex === index}
+                          onOpenCitation={(id) => {
+                            setSourceIndex(index);
+                            onOpenCitation(id);
+                          }}
+                          onOpenSources={() => openSources(index)}
                         />
                       ))}
                       <div ref={askBottomRef} />
@@ -1960,6 +1985,7 @@ export function KbPage() {
             <div className="flex items-center justify-between gap-3 border-b border-[var(--line)] px-4 py-2">
               <div>
                 <p className="text-[13px] font-medium">本轮出处</p>
+                <p className="max-w-[280px] truncate text-[11px] text-[var(--muted)]">{sourceTurn?.question || "这一问"}</p>
                 <p className="text-[11px] text-[var(--muted)]">{sourceHits.length} 份 · 关键词 + 向量</p>
               </div>
               <button type="button" className="text-[12px] text-[var(--muted)] hover:text-[var(--text)]" onClick={closeReader}>
