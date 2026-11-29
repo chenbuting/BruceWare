@@ -270,11 +270,17 @@ function MaterialFiles({
   onOpenCitation: (id: number) => void;
 }) {
   const [zoom, setZoom] = useState<{ items: { src: string; alt: string }[]; index: number } | null>(null);
+  const [opened, setOpened] = useState<number[]>([]);
+  const [picked, setPicked] = useState<number[]>([]);
+  const hold = !!turn.result.hold_images;
   return (
     <div className="mt-3 space-y-4">
       {turn.result.citations.map((hit) => {
         const pictures = hit.images || [];
+        const showPictures = !hold || opened.includes(hit.id);
         const items = pictures.map((img) => ({ src: img.url || kbAssetFileUrl(img.id), alt: img.alt || hit.title }));
+        const count = hit.image_count ?? pictures.length;
+        const selected = pictures.filter((img) => picked.includes(img.id)).map((img) => img.id);
         return (
           <div key={hit.id}>
             <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px]">
@@ -286,21 +292,55 @@ function MaterialFiles({
               </a>
               {pictures.length ? (
                 <a className="text-[var(--muted)] underline" href={kbDocumentImagesPdfUrl(hit.id)} target="_blank" rel="noreferrer">
-                  合成 PDF
+                  全部合成 PDF
                 </a>
               ) : null}
+              {selected.length ? (
+                <a className="text-[var(--ok)] underline" href={kbDocumentImagesPdfUrl(hit.id, selected)} target="_blank" rel="noreferrer">
+                  选中 {selected.length} 张合成 PDF
+                </a>
+              ) : null}
+              {hold && count ? (
+                <button
+                  type="button"
+                  className="text-[var(--ok)] underline"
+                  onClick={() => setOpened((ids) => (ids.includes(hit.id) ? ids.filter((id) => id !== hit.id) : [...ids, hit.id]))}
+                >
+                  {showPictures ? "收起图" : `看这 ${count} 张`}
+                </button>
+              ) : null}
             </div>
-            {pictures.length ? (
+            {hold && hit.preview ? <p className="mb-2 text-[12.5px] leading-5 text-[var(--muted)]">{hit.preview}</p> : null}
+            {showPictures && pictures.length > 6 ? (
+              <p className="mb-2 text-[12px] text-[var(--muted)]">点图左上角可以勾选，再下载选中的 PDF。点图本身还是放大。</p>
+            ) : null}
+            {showPictures && pictures.length ? (
               <div className="flex flex-wrap gap-2">
-                {pictures.map((img, index) => (
-                  <button key={img.id} type="button" title={`${img.alt || "图"}，点图放大`} onClick={() => setZoom({ items, index })}>
-                    <img src={img.url || kbAssetFileUrl(img.id)} alt={img.alt} className="max-h-28 w-auto cursor-zoom-in rounded border border-[var(--line)] object-contain" />
-                  </button>
-                ))}
+                {pictures.map((img, index) => {
+                  const on = picked.includes(img.id);
+                  return (
+                    <div key={img.id} className="relative">
+                      <button type="button" title={`${img.alt || "图"}，点图放大`} onClick={() => setZoom({ items, index })}>
+                        <img
+                          src={img.url || kbAssetFileUrl(img.id)}
+                          alt={img.alt}
+                          className={`max-h-28 w-auto cursor-zoom-in rounded border object-contain ${on ? "border-[var(--ok)]" : "border-[var(--line)]"}`}
+                        />
+                      </button>
+                      <button
+                        type="button"
+                        title={on ? "取消这张" : "选这张"}
+                        className={`absolute left-0.5 top-0.5 flex h-5 w-5 items-center justify-center border text-[12px] leading-none ${on ? "border-[var(--ok)] bg-[var(--ok)] text-white" : "border-[var(--line)] bg-white text-transparent"}`}
+                        onClick={() => setPicked((ids) => (ids.includes(img.id) ? ids.filter((id) => id !== img.id) : [...ids, img.id]))}
+                      >
+                        ✓
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
-            ) : (
-              <p className="text-[12px] text-[var(--muted)]">这份没有抽出图。</p>
-            )}
+            ) : null}
+            {showPictures && !pictures.length ? <p className="text-[12px] text-[var(--muted)]">这份没有抽出图。</p> : null}
           </div>
         );
       })}
@@ -481,7 +521,7 @@ function askKindHint(kind: KbAskKind) {
     return "资料多、文件很长时 AI 看不全，所以只对证本轮抽到的。核对清单：好几项一条条对照时用，只标本轮命中/未命中，不替你下合不合格的结论。";
   }
   if (kind === "materials") {
-    return "拿资料：按语义和向量找。财报这种别的叫法也能对上。问了年份就只给这一年。不看严格或宽松，也不写成回答。";
+    return "拿资料：按语义和向量找文件和图。图超过 6 张时先给每份说明，点开再看图。不写成回答。";
   }
   return "资料多、文件很长时 AI 看不全，所以只对证本轮抽到的。回答：问有没有、是多少、是什么，或让它说明整理；只根据本轮见到的说。";
 }
@@ -1351,6 +1391,7 @@ export function KbPage() {
   const hereFolders = childFolders(folders, folderId);
   const searching = Boolean(query.trim() || tag.trim());
   const sourceHits = askTurns[askTurns.length - 1]?.result.citations || [];
+  const holdSources = !!askTurns[askTurns.length - 1]?.result.hold_images;
   const askTitle = sessions.find((item) => item.id === sessionId)?.title || askTurns[0]?.question || "新对话";
 
   return (
@@ -1773,7 +1814,7 @@ export function KbPage() {
                         <span className="text-[var(--text)]">核对清单</span>：好几项一条条对照，只标本轮命中 / 未命中，不下合不合格的结论。
                       </p>
                       <p className="mt-2">
-                        <span className="text-[var(--text)]">拿资料</span>：要原件和图，按语义和向量找，问了年份就只给这一年。
+                        <span className="text-[var(--text)]">拿资料</span>：要原件和图。图超过 6 张时先给每份说明，点开再看图。
                       </p>
                       <p className="mt-5 border-t border-[var(--line)] pt-3">点回答里的出处，右侧打开卷宗；「本轮出处」列出这次真正用到的资料。</p>
                     </div>
@@ -1938,7 +1979,8 @@ export function KbPage() {
                         打开卷宗
                       </button>
                     </div>
-                    {hit.images?.length ? (
+                    {holdSources && hit.preview ? <p className="mt-2 text-[12px] leading-5 text-[var(--muted)]">{hit.preview}</p> : null}
+                    {!holdSources && hit.images?.length ? (
                       <div className="mt-2 flex flex-wrap gap-2">
                         {hit.images.slice(0, 3).map((img) => (
                           <button key={img.id} type="button" title={img.alt || "打开卷宗"} onClick={() => onOpenCitation(hit.id)}>

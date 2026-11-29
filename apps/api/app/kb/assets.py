@@ -605,6 +605,14 @@ def _pick_assets_by_llm(question: str, items: list[KbAsset]) -> list[KbAsset]:
     return picked
 
 
+def pick_assets_when_unsplit(question: str, items: list[KbAsset]) -> list[KbAsset]:
+    """拿资料分不出页时，让模型按意思挑。页太多就不喊，也不要把整份交出去。"""
+
+    if len(items) > 40 or not any(getattr(item, "id", None) for item in items):
+        return []
+    return _pick_assets_by_llm(question, items)
+
+
 def pick_assets_by_meaning(question: str, items: list[KbAsset], aliases: list | None = None) -> list[KbAsset]:
     """没要图就不跑选图。对得上的直接带；对不上再问模型，失败就不带图。"""
 
@@ -707,14 +715,20 @@ def asset_dict(row: KbAsset) -> dict:
     }
 
 
-def document_images_pdf(db: Session, row: KbDocument) -> bytes | None:
-    """把这份资料抽出的图按顺序合成一个 PDF。没有能打开的图就返回空。"""
+def document_images_pdf(db: Session, row: KbDocument, asset_ids: list[int] | None = None) -> bytes | None:
+    """把这份资料抽出的图按原顺序合成一个 PDF。
+
+    asset_ids 有值时只收这些图，而且必须是这份资料自己的。没有能打开的图就返回空。
+    """
 
     from PIL import Image
 
+    wanted = {int(item) for item in asset_ids} if asset_ids else None
     pages: list = []
     try:
         for item in list_doc_assets(db, row.id):
+            if wanted is not None and item.id not in wanted:
+                continue
             image = None
             try:
                 image = Image.open(abs_path(row.library_id, item.rel_path))

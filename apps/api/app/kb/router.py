@@ -37,6 +37,7 @@ from app.kb.assets import (
     document_images_pdf,
     asset_notes_for_ask,
     assets_for_ask,
+    pick_assets_when_unsplit,
     pick_assets_cited_in_answer,
     clear_assets,
     list_doc_assets,
@@ -71,7 +72,7 @@ from app.kb.retrieval_index import (
     rebuild_library_fts,
     sync_document_fts,
 )
-from app.kb.search import expand_question, folder_scope, search_terms, snippet_of
+from app.kb.search import alias_needles, expand_question, folder_scope, search_terms, snippet_of
 from app.kb.milvus_store import delete_library_vectors, take_milvus_note
 from app.kb.indexing import PENDING_STATES, run_index, state_hint
 from app.kb.vector import (
@@ -1264,14 +1265,114 @@ def _one_from_groups(question: str, groups: list[list]):
     return best
 
 
+def _ask_tokens(question: str, aliases: list | None = None) -> list[str]:
+    """问句里的词。中文按原词，英文数字按原样，库里的叫法也算上。"""
+
+    tokens: list[str] = []
+    for item in re.findall(r"[A-Za-z0-9]+(?:[-－—][A-Za-z0-9]+)+|[A-Za-z0-9]{2,}|[一-鿿]{2,}", question or ""):
+        if item not in tokens:
+            tokens.append(item)
+    for item in alias_needles(question, aliases):
+        if item not in tokens:
+            tokens.append(item)
+    return tokens
+
+
+def _request_codes(question: str) -> list[str]:
+    """问句里的型号、编号。有这些时，文件名也得带上，不能只因为都叫检测报告就整份交。"""
+
+    found: list[str] = []
+    pattern = r"[A-Za-z0-9]+(?:[-－—][A-Za-z0-9]+)+|[A-Za-z]+\d+[A-Za-z0-9]*|\d+[A-Za-z]+[A-Za-z0-9]*"
+    for token in re.findall(pattern, question or ""):
+        piece = _compact_needle(token)
+        if len(piece) >= 4 and piece not in found:
+            found.append(piece)
+    return found
+
+
+def _name_is_request(name: str, question: str) -> bool:
+    """文件名里有问句中较长的一段，才当成用户要的就是这一份。问了型号就必须文件名里也有。"""
+
+    compact_name = _compact_needle(name)
+    if not compact_name:
+        return False
+    codes = _request_codes(question)
+    if codes and not any(code in compact_name for code in codes):
+        return False
+    for run in re.findall(r"[一-鿿]{3,}", question or ""):
+        for size in range(len(run), 2, -1):
+            for start in range(0, len(run) - size + 1):
+                if run[start : start + size] in compact_name:
+                    return True
+    return any(code in compact_name for code in codes)
+
+
+def _rarest_pages(tokens: list[str], pages: list) -> list:
+    """留下含有最稀少那个词的页。3C 只在几页上，证书几乎页页都有，就留 3C 那几页。"""
+
+    hits: list[tuple[int, int, list]] = []
+    for token in tokens:
+        needle = _compact_needle(token)
+        if len(needle) < 2:
+            continue
+        matched = [item for item in pages if needle in _compact_needle(_page_text(item))]
+        if matched:
+            hits.append((len(matched), -len(needle), matched))
+    if not hits:
+        return []
+    hits.sort(key=lambda item: (item[0], item[1]))
+    return hits[0][2]
+
+
+# 拿资料一次铺出的图超过这个数，就先给文字，让人点开再看图。
+_MATERIAL_HOLD_AT = 6
+
+
+def _material_preview(question: str, chosen: list, aliases: list | None) -> str:
+    """从选中的页里抽一句对得上的字，给用户确认。没有就用第一页的开头。"""
+
+    tokens = [item for item in (_compact_needle(token) for token in _ask_tokens(question, aliases)) if len(item) >= 2]
+    lines: list[tuple[str, str]] = []
+    for item in chosen:
+        text = " ".join(_page_text(item).split())
+        if text:
+            lines.append((text, _compact_needle(text)))
+    hits: list[tuple[int, int, str]] = []
+    for token in tokens:
+        matched = [text for text, compact in lines if token in compact]
+        if matched:
+            hits.append((len(matched), -len(token), matched[0]))
+    if hits:
+        hits.sort()
+        return hits[0][2][:80]
+    return lines[0][0][:80] if lines else ""
+
+
+def _loose_pages(question: str, assets: list, doc_name: str, aliases: list | None) -> tuple[list, str]:
+    """分不出一份一份时：文件名对上就整份给，否则只留对得上的页。"""
+
+    if _name_is_request(doc_name, question):
+        return assets, f"文件名对得上，整份交给你，图 {len(assets)} 张。"
+    chosen = _rarest_pages(_ask_tokens(question, aliases), assets)
+    if chosen and len(chosen) < len(assets):
+        return chosen, f"只留下对得上的 {len(chosen)} 张，其余没交。"
+    # 每页都沾上同一个词，或一个都对不上：问模型挑。挑不出就不要整份交。
+    picked = pick_assets_when_unsplit(question, assets)
+    if picked and len(picked) < len(assets):
+        return picked, f"按意思对上 {len(picked)} 张，其余没交。"
+    return [], "这些图分不出你要的那几张，可以打开原件。"
+
+
 def _material_images(
     question: str,
     assets: list,
     manual: list[dict] | None = None,
     split_words: list[str] | None = None,
     id_labels: list[str] | None = None,
+    doc_name: str = "",
+    aliases: list | None = None,
 ) -> tuple[list, str]:
-    """要一份就给整组。点名一张就给那一页。圈过的组优先。分不出组就整份交出去。"""
+    """要一份就给整组。点名一张就给那一页。圈过的组优先。分不出组时按文件名或页上的字收窄。"""
 
     if not assets:
         return [], "没有抽出图，可以打开原件。"
@@ -1281,7 +1382,7 @@ def _material_images(
     else:
         packed = [(group, "") for group in _material_groups(assets, split_words, id_labels)]
     if len(packed) <= 1 and not any(name for _group, name in packed):
-        return assets, f"图上分不出一份一份，图 {len(assets)} 张。"
+        return _loose_pages(question, assets, doc_name, aliases)
     hit, how = _pick_tight_groups(question, packed)
     if not hit:
         return [], "图上的字对不上你要的那一份，可以打开原件。"
@@ -1335,11 +1436,31 @@ def _materials_early(
     lines = [f"找到 {len(picked)} 份。{how}，按文件分开交给你。"]
     for index, row in enumerate(picked, start=1):
         assets = list_doc_assets(db, row.id)
-        chosen, note = _material_images(question, assets, image_groups(row), split_words, id_labels)
+        chosen, note = _material_images(
+            question,
+            assets,
+            image_groups(row),
+            split_words,
+            id_labels,
+            doc_name=f"{row.title or ''} {row.file_name or ''}",
+            aliases=policy.get("aliases") or [],
+        )
         pictures = [asset_dict(item) for item in chosen]
         title = row.title or row.file_name
-        citations.append({"id": row.id, "title": title, "score": 1, "images": pictures})
+        citations.append(
+            {
+                "id": row.id,
+                "title": title,
+                "score": 1,
+                "images": pictures,
+                "preview": _material_preview(question, chosen, policy.get("aliases") or []),
+                "image_count": len(pictures),
+            }
+        )
         lines.append(f"{index}. {title}：{note}")
+    hold = sum(item["image_count"] for item in citations) > _MATERIAL_HOLD_AT
+    if hold:
+        lines.append("图比较多，下面先给每份的说明。点一份再看图。")
     return {
         "answer": "\n".join(lines),
         "citations": citations,
@@ -1348,6 +1469,7 @@ def _materials_early(
         "wiki_update_hint": "",
         "used_vector": used_vector,
         "ask_kind": "materials",
+        "hold_images": hold,
     }
 
 def _meaning_rule() -> str:
@@ -2701,18 +2823,38 @@ def read_ready_text(doc_id: int, db: Session = Depends(get_db)):
     return ok({"text": saved_parsed(row).strip()})
 
 
+def _picked_asset_ids(raw: str) -> list[int] | None:
+    """下载地址里点名的图。没写就用这份的全部图。"""
+
+    text = (raw or "").strip()
+    if not text:
+        return None
+    ids: list[int] = []
+    for part in text.split(","):
+        part = part.strip()
+        if not part.isdigit():
+            continue
+        ids.append(int(part))
+        if len(ids) >= 400:
+            break
+    return ids
+
+
 @router.get("/kb/documents/{doc_id}/images.pdf")
-def download_images_pdf(doc_id: int, db: Session = Depends(get_db)):
-    """把这份资料抽出的图按顺序合成一个 PDF。"""
+def download_images_pdf(doc_id: int, ids: str = "", db: Session = Depends(get_db)):
+    """把这份资料抽出的图按顺序合成一个 PDF。ids 有值时只收选中的图。"""
 
     row = db.get(KbDocument, doc_id)
     if row is None:
         return fail("这份资料不存在", 404)
-    blob = document_images_pdf(db, row)
+    chosen = _picked_asset_ids(ids)
+    if chosen is not None and not chosen:
+        return fail("没有选中的图")
+    blob = document_images_pdf(db, row, chosen)
     if not blob:
         return fail("这份没有可合并的图")
     stem = (row.file_name or "图片").rsplit(".", 1)[0]
-    filename = quote(f"{stem}-图.pdf")
+    filename = quote(f"{stem}-{'选中图' if chosen else '图'}.pdf")
     return Response(
         content=blob,
         media_type="application/pdf",

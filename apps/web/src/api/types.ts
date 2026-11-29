@@ -332,6 +332,8 @@ export type KbAskHit = {
   title: string;
   score: number;
   images?: KbAskImage[];
+  preview?: string;
+  image_count?: number;
 };
 
 export type KbAskKind = "answer" | "checklist" | "materials";
@@ -363,6 +365,8 @@ export type KbAskResult = {
   session_id?: number;
   ask_kind?: KbAskKind;
   audit?: KbAudit;
+  /** 拿资料图太多时先不铺图，等人点开。 */
+  hold_images?: boolean;
 };
 
 export type KbSession = {

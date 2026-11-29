@@ -782,8 +782,11 @@ export function fetchKbReadyText(id: number) {
   return request<{ text: string }>(`/api/v1/kb/documents/${id}/ready-text`);
 }
 
-export function kbDocumentImagesPdfUrl(id: number) {
-  return `/api/v1/kb/documents/${id}/images.pdf`;
+/** 合成 PDF。assetIds 有值时只带这几张，顺序仍按资料里的原顺序。 */
+export function kbDocumentImagesPdfUrl(id: number, assetIds?: number[]) {
+  const base = `/api/v1/kb/documents/${id}/images.pdf`;
+  if (!assetIds?.length) return base;
+  return `${base}?ids=${assetIds.join(",")}`;
 }
 
 export function kbAssetFileUrl(id: number) {
