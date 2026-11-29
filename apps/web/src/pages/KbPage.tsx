@@ -311,11 +311,8 @@ function MaterialFiles({
               ) : null}
             </div>
             {hold && hit.preview ? <p className="mb-2 text-[12.5px] leading-5 text-[var(--muted)]">{hit.preview}</p> : null}
-            {showPictures && pictures.length > 6 ? (
-              <p className="mb-2 text-[12px] text-[var(--muted)]">点图左上角可以勾选，再下载选中的 PDF。点图本身还是放大。</p>
-            ) : null}
             {showPictures && pictures.length ? (
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap gap-3">
                 {pictures.map((img, index) => {
                   const on = picked.includes(img.id);
                   return (
@@ -324,13 +321,14 @@ function MaterialFiles({
                         <img
                           src={img.url || kbAssetFileUrl(img.id)}
                           alt={img.alt}
-                          className={`max-h-28 w-auto cursor-zoom-in rounded border object-contain ${on ? "border-[var(--ok)]" : "border-[var(--line)]"}`}
+                          className={`max-h-28 w-auto cursor-zoom-in rounded-md border border-[var(--line)] object-contain ${on ? "shadow-[0_0_0_2px_var(--ok)]" : ""}`}
                         />
                       </button>
                       <button
                         type="button"
-                        title={on ? "取消这张" : "选这张"}
-                        className={`absolute left-0.5 top-0.5 flex h-5 w-5 items-center justify-center border text-[12px] leading-none ${on ? "border-[var(--ok)] bg-[var(--ok)] text-white" : "border-[var(--line)] bg-white text-transparent"}`}
+                        title={on ? "取消这张" : "选这张，再下载选中的 PDF"}
+                        aria-pressed={on}
+                        className={`absolute left-1.5 top-1.5 flex h-4 w-4 items-center justify-center rounded-full text-[10px] leading-none shadow-sm ${on ? "bg-[var(--ok)] text-white" : "bg-white/90 text-transparent ring-1 ring-black/15"}`}
                         onClick={() => setPicked((ids) => (ids.includes(img.id) ? ids.filter((id) => id !== img.id) : [...ids, img.id]))}
                       >
                         ✓
