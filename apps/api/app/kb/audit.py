@@ -9,6 +9,8 @@ import re
 import time
 from decimal import Decimal, InvalidOperation
 
+from app.kb.prompt_guard import external_image_urls, instruction_hits
+
 _MAX_ITEMS = 12
 
 _ABSOLUTE = (
@@ -119,6 +121,22 @@ def _audit(question: str, answer: str, citations: list[dict], ranked_full: list,
     docs = _doc_map(ranked_full)
     snippets = {doc_id: item["snippet"] for doc_id, item in docs.items()}
     titles = {doc_id: item["title"] for doc_id, item in docs.items()}
+
+    # 资料里出现指令性文字时只提示，不执行；回答仍按用户问题来。
+    instructions = instruction_hits(list(snippets.values()))
+    if instructions:
+        add(
+            "instruction_in_source",
+            "warn",
+            f"本轮资料含指令性文字（{instructions[0]}）；已按数据对待，不执行。",
+        )
+    external_images = external_image_urls(answer)
+    if external_images:
+        add(
+            "external_image_in_answer",
+            "warn",
+            f"回答里有非资料图片地址：{external_images[0][:80]}",
+        )
     for item in cites:
         titles.setdefault(item["id"], item["title"])
     cites_by_index = {item["index"]: item for item in cites}
@@ -231,7 +249,7 @@ def _audit(question: str, answer: str, citations: list[dict], ranked_full: list,
         elif not any(item["images"] for item in cites):
             add("materials_no_image", "info", "这次拿资料没有带上图")
 
-    return _finish(items, checked=6 + len(facts))
+    return _finish(items, checked=8 + len(facts))
 
 
 def _finish(items: list[dict], *, checked: int) -> dict:

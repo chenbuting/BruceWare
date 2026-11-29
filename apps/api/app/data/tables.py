@@ -26,6 +26,8 @@ _READONLY_NAMES = {
 
 # 系统表不列出
 _SKIP_TABLES = {"sqlite_sequence", "alembic_version"}
+# FTS5 虚拟表和它的影子表不在数据页露出，避免误改。
+_SKIP_PREFIXES = ("kb_docs_fts",)
 
 _TABLE_LABELS = {
     "portal_links": "网站入口",
@@ -54,7 +56,7 @@ def list_table_names(engine: Engine) -> list[str]:
 
     names = []
     for name in inspect(engine).get_table_names():
-        if name in _SKIP_TABLES or not _safe_name(name):
+        if name in _SKIP_TABLES or name.startswith(_SKIP_PREFIXES) or not _safe_name(name):
             continue
         names.append(name)
     return names
@@ -63,7 +65,7 @@ def list_table_names(engine: Engine) -> list[str]:
 def load_table(engine: Engine, name: str) -> Table | None:
     """按表名反射。名字不合法或没有这张表则空。"""
 
-    if not _safe_name(name) or name in _SKIP_TABLES:
+    if not _safe_name(name) or name in _SKIP_TABLES or name.startswith(_SKIP_PREFIXES):
         return None
     if name not in inspect(engine).get_table_names():
         return None

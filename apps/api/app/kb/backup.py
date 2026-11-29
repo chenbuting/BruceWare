@@ -188,6 +188,11 @@ def payload_has_kb(payload: dict[str, Any]) -> bool:
 
 
 def clear_kb(db: Session) -> None:
+    from app.kb.retrieval_index import delete_all_fts
+    from app.kb.vector_cache import invalidate as invalidate_vectors
+
+    delete_all_fts(db)
+    invalidate_vectors()
     db.execute(delete(KbSessionTurn))
     db.execute(delete(KbSession))
     db.execute(delete(KbAsset))
@@ -210,10 +215,13 @@ def wipe_kb_files(keep: set[int] | None = None) -> None:
         shutil.rmtree(child, ignore_errors=True)
 
 
-def restore_kb_files(blobs: dict[tuple[int, str], bytes], lib_map: dict[int, int] | None = None) -> None:
-    """把 zip 里的文件写回对应库目录。"""
+def restore_kb_files(
+    blobs: dict[tuple[int, str], bytes], lib_map: dict[int, int] | None = None
+) -> list[tuple[int, str, str]]:
+    """把 zip 里的文件写回对应库目录。返回没写回的文件，调用方要报出来。"""
 
     written: set[int] = set()
+    errors: list[tuple[int, str, str]] = []
     for old_lib, rel in blobs:
         if lib_map is None:
             new_lib = old_lib
@@ -226,8 +234,9 @@ def restore_kb_files(blobs: dict[tuple[int, str], bytes], lib_map: dict[int, int
             written.add(new_lib)
         try:
             write_bytes(new_lib, rel, blobs[(old_lib, rel)])
-        except (ValueError, OSError):
-            continue
+        except (ValueError, OSError) as exc:
+            errors.append((new_lib, rel, str(exc)[:120]))
+    return errors
 
 
 def insert_kb_replace(db: Session, payload: dict[str, Any]) -> dict[str, int]:

@@ -54,6 +54,16 @@ class KbDocument(Base):
     vector_stamp = Column(String(40), nullable=False, default="")
     extra = Column(Text, nullable=False, default="")
     search_text = Column(Text, nullable=False, default="")
+    # 清洗后的正文。旧资料可能为空，空时继续用 search_text。
+    clean_text = Column(Text, nullable=False, default="")
+    # 1 表示用户手改过 clean_text，自动清洗不得覆盖
+    clean_edited = Column(Integer, nullable=False, default=0)
+    # 显式索引状态：text_ready / chunk_ready / vector_ready / stale_vector / failed
+    index_state = Column(String(20), nullable=False, default="")
+    index_error = Column(String(200), nullable=False, default="")
+    chunk_count = Column(Integer, nullable=False, default=0)
+    indexed_chars = Column(Integer, nullable=False, default=0)
+    total_chars = Column(Integer, nullable=False, default=0)
     # 1 表示停用：提问跳过，原件和向量仍留着
     disabled = Column(Integer, nullable=False, default=0)
     # 表格格子 JSON。抽失败就空着，回答仍用 search_text

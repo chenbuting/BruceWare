@@ -423,6 +423,12 @@ export type KbDocument = {
   wiki_updated_at: string;
   wiki_stale: boolean;
   vector_state?: "none" | "ready" | "stale";
+  index_state?: "text_ready" | "chunk_ready" | "vector_ready" | "stale_vector" | "failed" | "none" | "";
+  index_error?: string;
+  chunk_count?: number;
+  indexed_chars?: number;
+  total_chars?: number;
+  clean_edited?: boolean;
   disabled?: boolean;
   has_ready_draft?: boolean;
   vector_ok?: boolean;

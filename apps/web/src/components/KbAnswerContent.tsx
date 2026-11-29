@@ -120,8 +120,13 @@ export function KbAnswerContent({
           img: ({ src, alt }) => {
             const url = (src || "").trim();
             const assetId = assetIdFromUrl(url);
-            if (!url || (!assetId && !/^https?:\/\//i.test(url))) {
-              return alt ? <span className="text-[12px] text-[var(--muted)]">[{alt}]</span> : null;
+            // 只加载知识库自己的资产；外部地址不发起请求，避免资料里的注入把浏览器引出去。
+            if (!url || !assetId) {
+              return (
+                <span className="text-[12px] text-[var(--muted)]">
+                  {alt ? `［${alt}：外部图片未加载］` : "［外部图片未加载］"}
+                </span>
+              );
             }
             return (
               <span className="my-2 block">

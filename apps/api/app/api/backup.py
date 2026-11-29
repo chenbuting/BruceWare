@@ -6,6 +6,7 @@ import io
 import json
 import zipfile
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import quote
 
@@ -219,15 +220,34 @@ def _insert_replace(db: Session, payload: dict[str, Any]) -> dict[str, int]:
             fields["id"] = int(item["id"])
         db.add(ResumeInterviewMessage(**fields))
     db.flush()
+    counts = {"portal": len(links), "resume": len(docs), "interview": len(interviews), "kb_library": 0, "kb_document": 0}
+    if payload_has_kb(payload):
+        counts.update(insert_kb_replace(db, payload))
+    return counts
+
+
+def _reset_sequences(db: Session, payload: dict[str, Any], mode: str) -> None:
+    """覆盖导入提交后再对齐自增编号。MySQL 的 ALTER 不会落进主事务。"""
+
+    if mode != "replace":
+        return
     _reset_autoincrement(db, "portal_links", PortalLink.id)
     _reset_autoincrement(db, "resume_docs", ResumeDoc.id)
     _reset_autoincrement(db, "resume_interviews", ResumeInterview.id)
     _reset_autoincrement(db, "resume_interview_messages", ResumeInterviewMessage.id)
-    counts = {"portal": len(links), "resume": len(docs), "interview": len(interviews), "kb_library": 0, "kb_document": 0}
     if payload_has_kb(payload):
-        counts.update(insert_kb_replace(db, payload))
         _reset_kb_autoincrement(db)
-    return counts
+    db.commit()
+
+
+def _safety_backup(db: Session) -> Path:
+    """覆盖导入前先把当前数据打成 zip，放在 data/backups。"""
+
+    folder = get_settings().repo_root / "data" / "backups"
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"before-import-{datetime.utcnow().strftime('%Y%m%d-%H%M%S')}.zip"
+    path.write_bytes(_pack_zip(db))
+    return path
 
 
 def _insert_merge(db: Session, payload: dict[str, Any]) -> tuple[dict[str, int], dict[int, int]]:
@@ -375,19 +395,52 @@ async def import_backup(
         version = 0
     if version not in (OLD_BACKUP_VERSION, BACKUP_VERSION):
         return fail("不是这份软件的备份文件")
+    if mode == "replace" and payload_has_kb(payload) and not blobs:
+        return fail("备份里没有资料文件，已取消覆盖；现有资料没有动。")
+    backup_path: Path | None = None
+    if mode == "replace":
+        try:
+            backup_path = _safety_backup(db)
+        except Exception as exc:
+            return fail(f"没能先备份，已取消导入：{exc}")
     try:
         lib_map: dict[int, int] | None = None
         if mode == "replace":
             counts = _insert_replace(db, payload)
         else:
             counts, lib_map = _insert_merge(db, payload)
-        _apply_modules(payload)
         db.commit()
     except Exception:
         db.rollback()
         return fail("导入失败，数据没有改")
+    warnings: list[str] = []
+    try:
+        _reset_sequences(db, payload, mode)
+    except Exception as exc:
+        db.rollback()
+        warnings.append(f"自增编号没重置：{exc}")
+    try:
+        _apply_modules(payload)
+    except Exception as exc:
+        warnings.append(f"模块开关没保存：{exc}")
     if payload_has_kb(payload):
-        if mode == "replace":
-            wipe_kb_files()
-        restore_kb_files(blobs, None if mode == "replace" else lib_map)
-    return ok({"mode": mode, **counts})
+        try:
+            if mode == "replace":
+                wipe_kb_files()
+            errors = restore_kb_files(blobs, None if mode == "replace" else lib_map)
+        except Exception as exc:
+            errors = []
+            warnings.append(f"文件没写回：{exc}")
+        if errors:
+            first = errors[0]
+            warnings.append(f"{len(errors)} 个文件没写回（{first[1]}：{first[2]}）")
+        if not blobs:
+            warnings.append("备份里没有资料文件，知识库正文能看，原件可能打不开")
+    return ok(
+        {
+            "mode": mode,
+            **counts,
+            "warnings": warnings,
+            "backup": str(backup_path) if backup_path else "",
+        }
+    )

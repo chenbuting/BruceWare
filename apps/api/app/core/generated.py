@@ -142,7 +142,7 @@ def _move_tree(src: Path, dest: Path) -> None:
 
 
 def _copy_sqlite_db(src: Path, dest: Path) -> None:
-    """库文件可能正被占用，先备份拷过去，再尽量删旧的。"""
+    """用 SQLite 自己的备份接口复制，库开着也能读。"""
 
     import sqlite3
 
@@ -155,44 +155,90 @@ def _copy_sqlite_db(src: Path, dest: Path) -> None:
         source.close()
 
 
-def _move_sqlite(old_dir: Path, new_pack: Path) -> None:
+def _sqlite_ok(path: Path) -> bool:
+    """复制完做一次完整性检查，坏库不切换。"""
+
+    import sqlite3
+
+    try:
+        conn = sqlite3.connect(f"file:{path.resolve().as_posix()}?mode=ro", uri=True)
+        try:
+            row = conn.execute("PRAGMA integrity_check").fetchone()
+            return bool(row and str(row[0]).lower() == "ok")
+        finally:
+            conn.close()
+    except Exception:
+        return False
+
+
+def _check_sqlite_target_path(src: Path, new_pack: Path) -> None:
+    """目标位置已有非空库时提前报错，避免文件先搬了一半才失败。"""
+
+    dest = new_pack / "bruceware.db"
+    if not src.is_file() or not dest.is_file() or dest.stat().st_size <= 0:
+        return
+    try:
+        if src.resolve() == dest.resolve():
+            return
+    except OSError:
+        pass
+    raise ValueError(
+        "新位置已经有数据库，没有动任何文件。"
+        "请先把新位置的 bruceware.db 改名或备份，再换根目录。"
+    )
+
+
+def _check_sqlite_target(old_dir: Path, new_pack: Path) -> None:
+    _check_sqlite_target_path(old_dir / "bruceware.db", new_pack)
+
+
+def _move_sqlite_source(src: Path, new_pack: Path) -> Path | None:
+    """把指定的本地库复制到新位置。源库保留，等设置真正保存后再由调用方删。"""
+
     new_pack.mkdir(parents=True, exist_ok=True)
-    for name in SQLITE_NAMES:
-        src = old_dir / name
-        dest = new_pack / name
-        if not src.is_file():
-            continue
-        try:
-            if src.resolve() == dest.resolve():
-                continue
-        except OSError:
-            pass
-        if dest.exists() and dest.stat().st_size > 0:
-            try:
-                src.unlink()
-            except OSError:
-                pass
-            continue
+    dest = new_pack / "bruceware.db"
+    if not src.is_file():
+        return None
+    try:
+        if src.resolve() == dest.resolve():
+            return None
+    except OSError:
+        pass
+    if dest.exists() and dest.stat().st_size > 0:
+        raise ValueError(
+            "新位置已经有数据库，没有动任何文件。"
+            "请先把新位置的 bruceware.db 改名或备份，再换根目录。"
+        )
+    tmp = new_pack / "bruceware.db.moving"
+    try:
+        if tmp.exists():
+            tmp.unlink()
+        _copy_sqlite_db(src, tmp)
+        if not tmp.is_file() or tmp.stat().st_size == 0:
+            raise ValueError("数据库没复制成，旧库还在")
+        if not _sqlite_ok(tmp):
+            raise ValueError("复制过去的数据库检查没通过，旧库还在")
         if dest.exists():
+            dest.unlink()
+        tmp.replace(dest)
+    finally:
+        if tmp.exists():
             try:
-                dest.unlink()
+                tmp.unlink()
             except OSError:
                 pass
-        if name == "bruceware.db":
-            _copy_sqlite_db(src, dest)
-        else:
-            try:
-                shutil.copy2(src, dest)
-            except OSError:
-                continue
-        try:
-            src.unlink()
-        except OSError:
-            pass
+    return src
 
 
-def move_app_data(old_files_root: str, new_files_root: str) -> None:
-    """把衣橱图和本地库从旧位置挪到新根目录的 BruceWare。"""
+def _move_sqlite(old_dir: Path, new_pack: Path) -> Path | None:
+    return _move_sqlite_source(old_dir / "bruceware.db", new_pack)
+
+
+def move_app_data(old_files_root: str, new_files_root: str, move_db: bool = True) -> list[Path]:
+    """把衣橱图、知识库和本地库挪到新根目录。
+
+    数据库只复制、不删源；返回源库路径，等设置真正保存后再由调用方清理。
+    """
 
     old_pack = app_data_dir_for(old_files_root, generated_follow())
     new_pack = app_data_dir_for(new_files_root, True)
@@ -203,6 +249,20 @@ def move_app_data(old_files_root: str, new_files_root: str) -> None:
         same = old_pack.resolve() == new_pack.resolve()
     except OSError:
         pass
+
+    stored = load_local_settings(get_settings().repo_root)
+    current_db = sqlite_current_path(stored)
+    try:
+        already = current_db.resolve() == (new_pack / "bruceware.db").resolve()
+    except OSError:
+        already = False
+
+    moved: list[Path] = []
+    need_copy = move_db and current_db.is_file() and not already
+    if need_copy:
+        # 先把数据库目标检查一遍，避免文件搬了一半才失败。
+        _check_sqlite_target_path(current_db, new_pack)
+
     if not same:
         if _nested(old_pack, new_pack) or _nested(new_pack, old_pack):
             raise ValueError("新旧目录套在一起，不能自动搬，请手动拷贝")
@@ -212,19 +272,16 @@ def move_app_data(old_files_root: str, new_files_root: str) -> None:
         old_kb = old_pack / "kb"
         if has_generated_files(old_kb):
             _move_tree(old_kb, new_pack / "kb")
-        _move_sqlite(old_pack, new_pack)
-    stored = load_local_settings(get_settings().repo_root)
-    current_db = sqlite_current_path(stored)
-    try:
-        already = current_db.resolve() == (new_pack / "bruceware.db").resolve()
-    except OSError:
-        already = False
-    if current_db.is_file() and not already:
-        _move_sqlite(current_db.parent, new_pack)
+
+    if need_copy:
+        src = _move_sqlite_source(current_db, new_pack)
+        if src is not None:
+            moved.append(src)
+    return moved
 
 
-def move_wardrobe(old_files_root: str, new_files_root: str) -> None:
-    move_app_data(old_files_root, new_files_root)
+def move_wardrobe(old_files_root: str, new_files_root: str) -> list[Path]:
+    return move_app_data(old_files_root, new_files_root)
 
 
 def uses_local_sqlite(stored: dict) -> bool:

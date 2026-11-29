@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from sqlalchemy.orm import Session
 
-from app.kb.assets import list_doc_assets, ocr_for_search, ready_draft_rel
+from app.kb.assets import list_doc_assets, ocr_for_search, ready_draft_rel, rebuild_search_text
 from app.kb.chunk import split_chunks, split_paragraphs, split_whole
 from app.kb.clean import CleanScriptError, _run_script, clean_document
 from app.kb.extract import ParseChoiceError, extract_search_text, extract_sheet_grid, is_sheet_name
@@ -13,7 +13,7 @@ from app.kb.milvus_store import delete_document_vectors
 from app.kb.pipeline import normalize_flow, remember_flow, remember_parsed, stored_flow
 from app.kb.ready_fill import drop_draft_guide
 from app.kb.store import abs_path
-from app.kb.vector import embed_current_chunks, has_edited_chunks, list_chunks, replace_chunk_texts
+from app.kb.vector import clear_chunks, embed_current_chunks, has_edited_chunks, list_chunks, replace_chunk_texts
 
 _HEAD_TEXT = 4000
 _HEAD_SHEET = 8000
@@ -23,17 +23,29 @@ READY_TEXT_LIMIT = 100000
 _STEPS = {"parse", "clean", "chunk", "vector"}
 
 
-def apply_document_all(db: Session, row: KbDocument, raw: dict, on_step=None) -> tuple[str, list[dict]]:
-    """按当前设置把解析、清洗、切片、向量一次做完。中途失败就停。"""
+def apply_document_all(
+    db: Session,
+    row: KbDocument,
+    raw: dict,
+    on_step=None,
+    stop_after: str = "vector",
+    force: bool = False,
+) -> tuple[str, list[dict]]:
+    """按当前设置把解析、清洗、切片、向量依次做完。中途失败就停。
+
+    stop_after="clean" 时只解析和清洗，切片和向量等用户显式点索引。
+    """
 
     current = stored_flow(row) or normalize_flow(None)
     chosen = normalize_flow({**current, **raw})
     quality: list[dict] = []
     status = "failed"
-    for step in ("parse", "clean", "chunk", "vector"):
+    order = ("parse", "clean", "chunk", "vector")
+    last = order.index(stop_after) if stop_after in order else len(order) - 1
+    for step in order[: last + 1]:
         if on_step is not None:
             on_step(step)
-        status, step_quality = apply_document_step(db, row, {**chosen, "step": step})
+        status, step_quality = apply_document_step(db, row, {**chosen, "step": step}, force=force)
         if step_quality:
             quality = step_quality
         if _flow_stopped(status):
@@ -42,6 +54,8 @@ def apply_document_all(db: Session, row: KbDocument, raw: dict, on_step=None) ->
         return "done", quality
     if status == "skipped":
         return "done_keywords", quality
+    if status == "cleaned":
+        return "cleaned", quality
     return status, quality
 
 
@@ -57,7 +71,7 @@ def saved_parsed(row: KbDocument) -> str:
     return _saved_parsed(row)
 
 
-def apply_document_step(db: Session, row: KbDocument, raw: dict) -> tuple[str, list[dict]]:
+def apply_document_step(db: Session, row: KbDocument, raw: dict, force: bool = False) -> tuple[str, list[dict]]:
     """只做 raw 里的 step。清洗会带上每一类过了几条、挡了几条。"""
 
     step = str(raw.get("step") or "")
@@ -69,7 +83,7 @@ def apply_document_step(db: Session, row: KbDocument, raw: dict) -> tuple[str, l
     if step == "parse":
         status = _parse(db, row, chosen)
     elif step == "clean":
-        status, quality = _clean(db, row, chosen)
+        status, quality = _clean(db, row, chosen, force=force)
     elif step == "chunk":
         status = _chunk(db, row, chosen)
     else:
@@ -112,7 +126,9 @@ def _parse(db: Session, row: KbDocument, flow: dict) -> str:
     return "parsed"
 
 
-def _clean(db: Session, row: KbDocument, flow: dict) -> tuple[str, list[dict]]:
+def _clean(db: Session, row: KbDocument, flow: dict, force: bool = False) -> tuple[str, list[dict]]:
+    if row.clean_edited and not force:
+        return "skipped_edited", []
     saved = _saved_parsed(row)
     limit = _body_limit(row, flow["parse"])
     if saved.strip():
@@ -128,11 +144,19 @@ def _clean(db: Session, row: KbDocument, flow: dict) -> tuple[str, list[dict]]:
         body, quality = clean_document(raw_text, flow["cleans"], flow["rules"], limit, flow.get("script") or "")
     except CleanScriptError as exc:
         return f"clean_failed:{exc}", []
-    notes = _notes(db, row)
-    text = " ".join(part for part in [body, *notes] if part).strip()[:limit]
+    text = body.strip()[:limit]
     if not text:
         return "failed", []
-    row.search_text = text
+    if (row.clean_text or "") != text:
+        row.clean_text = text
+        clear_chunks(db, row.id)
+        row.embedding_profile = ""
+        row.vector_stamp = ""
+        row.index_state = "text_ready"
+        row.chunk_count = 0
+        row.indexed_chars = 0
+    rebuild_search_text(db, row)
+    row.total_chars = len(row.search_text or "")
     return "cleaned", quality
 
 
@@ -148,12 +172,19 @@ def _chunk(db: Session, row: KbDocument, flow: dict) -> str:
     if not parts:
         return "failed"
     replace_chunk_texts(db, row, parts, False)
+    chunks = list_chunks(db, row.id)
+    row.index_state = "chunk_ready" if chunks else "text_ready"
+    row.index_error = ""
+    row.chunk_count = len(chunks)
+    row.indexed_chars = sum(len(item.text or "") for item in chunks)
+    row.total_chars = len((row.search_text or "").strip())
     return "chunked"
 
 
 def _vector(db: Session, row: KbDocument, flow: dict) -> str:
     chunks = list_chunks(db, row.id)
     if not chunks:
+        row.index_state = "text_ready"
         return "failed:还没有切片"
     if not flow["vector"]:
         for item in chunks:
@@ -162,8 +193,24 @@ def _vector(db: Session, row: KbDocument, flow: dict) -> str:
         row.embedding_profile = ""
         row.vector_stamp = ""
         delete_document_vectors(row.id)
+        row.index_state = "chunk_ready"
+        row.index_error = ""
         return "skipped"
-    return embed_current_chunks(db, row)
+    status = embed_current_chunks(db, row)
+    chunks = list_chunks(db, row.id)
+    row.chunk_count = len(chunks)
+    row.indexed_chars = sum(len(item.text or "") for item in chunks)
+    row.total_chars = len((row.search_text or "").strip())
+    if status.startswith("failed"):
+        row.index_state = "failed"
+        row.index_error = status[7:][:200] or "向量没算成"
+    elif status == "updated":
+        row.index_state = "vector_ready"
+        row.index_error = ""
+    else:
+        row.index_state = "chunk_ready"
+        row.index_error = "还没填 AI Key，只切了片。" if status == "no_key" else ""
+    return status
 
 
 def _read_raw(row: KbDocument, flow: dict) -> tuple[str, int, int, bytes | None]:

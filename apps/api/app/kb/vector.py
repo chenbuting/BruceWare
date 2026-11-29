@@ -19,6 +19,7 @@ from app.kb.milvus_store import (
     upsert_vectors,
 )
 from app.kb.chunk import split_chunks
+from app.kb import vector_cache
 from app.kb.models import KbChunk, KbDocument, KbLibrary
 from app.kb.pipeline import stored_flow
 from app.kb.policy import parse_policy
@@ -58,6 +59,7 @@ def cosine(a: list[float], b: list[float]) -> float:
 def clear_chunks(db: Session, document_id: int) -> None:
     db.execute(KbChunk.__table__.delete().where(KbChunk.document_id == document_id))
     delete_document_vectors(document_id)
+    vector_cache.invalidate()
 
 
 def list_chunks(db: Session, document_id: int) -> list[KbChunk]:
@@ -193,6 +195,7 @@ def update_chunk_text(db: Session, row: KbChunk, text: str, embed: bool = True) 
 
     row.text = (text or "").strip()
     row.edited = 1
+    vector_cache.invalidate()
     if not row.text:
         return row, "failed"
     if not embed:
@@ -202,6 +205,8 @@ def update_chunk_text(db: Session, row: KbChunk, text: str, embed: bool = True) 
         if doc is not None:
             doc.embedding_profile = ""
             doc.vector_stamp = ""
+            doc.index_state = "chunk_ready"
+            doc.index_error = ""
             delete_document_vectors(doc.id)
         return row, "saved"
     if not can_embed():
@@ -218,6 +223,8 @@ def update_chunk_text(db: Session, row: KbChunk, text: str, embed: bool = True) 
     doc = db.get(KbDocument, row.document_id)
     if doc is not None:
         mark_vector_ready(doc, list_chunks(db, doc.id))
+        doc.index_state = "vector_ready"
+        doc.index_error = ""
     return row, "updated"
 
 
@@ -308,6 +315,7 @@ def index_document(db: Session, row: KbDocument, force: bool = False) -> str:
     saved = list_chunks(db, row.id)
     mark_vector_ready(row, saved)
     _sync_chunks(saved, profile)
+    vector_cache.invalidate()
     return "updated"
 
 
@@ -473,6 +481,7 @@ def embed_current_chunks(db: Session, row: KbDocument) -> str:
     saved = list_chunks(db, row.id)
     mark_vector_ready(row, saved)
     _sync_chunks(saved, profile)
+    vector_cache.invalidate()
     return "updated"
 
 
@@ -550,6 +559,8 @@ def score_chunks(db: Session, library_id: int, question: str, doc_ids: set[int] 
 
     if not question.strip():
         return {}
+    if doc_ids is not None and not doc_ids:
+        return {}
     lib = db.get(KbLibrary, library_id)
     if lib is not None and not parse_policy(lib)["vector_enabled"]:
         return {}
@@ -572,9 +583,19 @@ def score_chunks(db: Session, library_id: int, question: str, doc_ids: set[int] 
             remote = search_hits(library_id, embedding_profile(), query_vec, doc_ids, expect)
     if remote is not None:
         return _best_from_grouped(_grouped_from_remote(db, library_id, remote))
+    try:
+        local = vector_cache.search(db, library_id, embedding_profile(), query_vec, doc_ids)
+    except Exception:
+        local = None
+    if local is not None:
+        grouped: dict[int, list[ChunkPick]] = {}
+        for document_id, chunk_index, score, text in local:
+            grouped.setdefault(document_id, []).append((chunk_index, score, text))
+        return _best_from_grouped(grouped)
+    # 缓存层异常时退回逐条余弦，保证还能查。
     stmt = select(KbChunk).where(KbChunk.library_id == library_id, KbChunk.profile == embedding_profile())
     rows = list(db.scalars(stmt).all())
-    grouped: dict[int, list[ChunkPick]] = {}
+    grouped = {}
     for row in rows:
         if doc_ids is not None and row.document_id not in doc_ids:
             continue
@@ -588,12 +609,13 @@ def hybrid_rank(
     rows: list[KbDocument],
     chunk_best: DocHits,
     top_k: int = 6,
+    kw_scores: dict[int, float] | None = None,
 ) -> list[tuple[KbDocument, float, list[ChunkPick]]]:
     """关键词和向量取高分，先带回候选块，稍后按上限再裁。"""
 
     merged: list[tuple[KbDocument, float, list[ChunkPick]]] = []
     for row in rows:
-        kw = score_document(question, row)
+        kw = kw_scores.get(row.id, 0.0) if kw_scores is not None else score_document(question, row)
         vec, pieces = chunk_best.get(row.id, (0.0, []))
         score = max(kw, vec)
         if score <= 0:
@@ -609,6 +631,7 @@ def supplement_hits(
     ranked: list[tuple[KbDocument, float, list[ChunkPick]]],
     chunk_best: DocHits,
     top_k: int = 6,
+    kw_scores: dict[int, float] | None = None,
 ) -> list[tuple[KbDocument, float, list[ChunkPick]]]:
     """问句里的实词前几份没盖住时，再按这些词补进来。已有的不丢。"""
 

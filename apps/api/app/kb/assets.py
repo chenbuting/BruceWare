@@ -14,6 +14,7 @@ from app.core.ai import chat_complete, llm_public
 from app.kb.models import KbAsset, KbDocument, KbLibrary
 from app.kb.pipeline import search_text_for_index
 from app.kb.policy import parse_policy
+from app.kb.retrieval_index import sync_document_fts
 from app.kb.search import alias_needles
 from app.kb.store import abs_path, kind_of, remove_file, write_bytes
 
@@ -814,18 +815,30 @@ def list_doc_assets(db: Session, document_id: int) -> list[KbAsset]:
 
 
 def rebuild_search_text(db: Session, row: KbDocument) -> None:
-    """按原文 + 图名 + 识图文字重拼检索正文。"""
+    """按已保存的清洗正文 + 图名 + 识图文字重拼检索正文。
 
+    旧资料没有 clean_text 时保持 search_text 原样，避免把图名重复追加一遍，
+    也避免改动内容戳触发全库重嵌入。要迁移旧资料，走一次解析/清洗。
+    """
+
+    base = (row.clean_text or "").strip()
+    assets = list_doc_assets(db, row.id)
+    if not base:
+        # 旧资料没有 clean_text：先把已知的图名和识图文字从原正文里拿掉，再按当前图重拼。
+        legacy = row.search_text or ""
+        for item in assets:
+            if item.alt_text:
+                legacy = legacy.replace(item.alt_text, " ")
+            extra = ocr_for_search(item.ocr_text or "")
+            if extra:
+                legacy = legacy.replace(extra, " ")
+        base = " ".join(legacy.split())
+    if not base and not assets:
+        return
     lib = db.get(KbLibrary, row.library_id)
     policy = parse_policy(lib) if lib is not None else None
-    body = ""
-    try:
-        data = abs_path(row.library_id, row.rel_path).read_bytes()
-        body = search_text_for_index(row.file_name, data, policy)
-    except (ValueError, OSError):
-        body = ""
-    parts = [body]
-    for item in list_doc_assets(db, row.id):
+    parts = [base] if base else []
+    for item in assets:
         if item.alt_text:
             parts.append(item.alt_text)
         extra = ocr_for_search(item.ocr_text or "")
@@ -833,3 +846,4 @@ def rebuild_search_text(db: Session, row: KbDocument) -> None:
             parts.append(extra)
     limit = 20000 if policy is None else int(policy["text_limit"])
     row.search_text = " ".join(part for part in parts if part).strip()[:limit]
+    sync_document_fts(db, row)

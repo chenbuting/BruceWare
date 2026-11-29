@@ -188,11 +188,17 @@ def _is_hard_embed_error(exc: BaseException) -> bool:
     return any(word in text for word in _HARD_EMBED)
 
 
+def has_embed_key() -> bool:
+    """有没有配向量 Key。不看失败冷却，供“待索引”计数用。"""
+
+    cfg = load_llm()
+    return bool(cfg.get("embedding_api_key") or cfg.get("api_key"))
+
+
 def can_embed() -> bool:
     """有向量 Key 或对话 Key 就能算向量。刚失败过先不试。"""
 
-    cfg = load_llm()
-    if not (cfg.get("embedding_api_key") or cfg.get("api_key")):
+    if not has_embed_key():
         return False
     return not embed_blocked()
 

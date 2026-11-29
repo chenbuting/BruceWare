@@ -201,8 +201,11 @@ export function SettingsPage() {
     setHint("");
     try {
       const result = await importBackup(file, mode);
+      const warnings = result.warnings || [];
+      const tail = warnings.length ? `；${warnings.join("；")}` : "";
+      const backup = result.backup ? `。导入前备份：${result.backup}` : "";
       setHint(
-        `已导入：网站入口 ${result.portal} 条，简历 ${result.resume} 份，知识库 ${result.kb_library ?? 0} 个（资料 ${result.kb_document ?? 0} 份）`,
+        `已导入：网站入口 ${result.portal} 条，简历 ${result.resume} 份，知识库 ${result.kb_library ?? 0} 个（资料 ${result.kb_document ?? 0} 份）${tail}${backup}`,
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : "导入失败");
@@ -572,11 +575,11 @@ export function SettingsPage() {
             </Card>
           ) : null}
 
-          {!managing && visibleIds.includes("files") ? (
+          {info && !managing && visibleIds.includes("files") ? (
             <Card title="文件" className="px-5 py-4">
               <p className="text-[13px] leading-6 text-[var(--muted)]">
                 本地和服务器可以同时保存。文件页里点「本地」或「服务器」切换。密码不回显，不改请留空。
-                选了根目录后，这个项目自己的文件都放在根目录下的 BruceWare：衣橱图、本地库。设置文件还留在程序里。换根目录时可以选搬不搬。
+                选了根目录后，这个项目自己的文件都放在根目录下的 BruceWare：衣橱图、本地库。设置文件还留在程序里。换根目录时会一起搬，避免旧文件找不到。
               </p>
               {info.files?.generated?.path ? <p className="mt-2 text-[12px] text-[var(--muted)]">当前项目文件：{info.files.generated.path}</p> : null}
               <label className="mt-4 block">
@@ -868,14 +871,11 @@ export function SettingsPage() {
       {askMove ? (
         <Modal title="换根目录" onClose={() => setAskMove(false)}>
           <p className="text-[13px] leading-6 text-[var(--muted)]">
-            这里已经有项目文件（衣橱图或本地库）。要一起搬到这个根目录下的 BruceWare 吗？搬过去：衣橱图和本地库都挪过去。不搬：以后新文件才放过去，旧的还在原处，这边会是空的。
+            这里已经有项目文件（衣橱图或本地库）。换根目录要把它们一起搬到新根目录下的 BruceWare；不搬的话旧文件会找不到，所以这里不提供“不搬”。
           </p>
           <div className="mt-4 flex flex-wrap gap-3">
             <button type="button" className="border border-[var(--line)] bg-[var(--paper)] px-3 py-1.5 disabled:opacity-50" disabled={busy} onClick={() => saveLocalRoot(true)}>
               搬过去
-            </button>
-            <button type="button" className="border border-[var(--line)] bg-[var(--paper)] px-3 py-1.5 disabled:opacity-50" disabled={busy} onClick={() => saveLocalRoot(false)}>
-              不搬
             </button>
             <button type="button" className="border border-[var(--line)] bg-[var(--paper)] px-3 py-1.5" onClick={() => setAskMove(false)}>
               取消

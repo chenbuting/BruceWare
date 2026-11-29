@@ -356,7 +356,16 @@ export function importBackup(file: File, mode: "replace" | "merge") {
   const body = new FormData();
   body.append("file", file);
   body.append("mode", mode);
-  return request<{ mode: string; portal: number; resume: number; interview: number; kb_library: number; kb_document: number }>(
+  return request<{
+    mode: string;
+    portal: number;
+    resume: number;
+    interview: number;
+    kb_library: number;
+    kb_document: number;
+    warnings?: string[];
+    backup?: string;
+  }>(
     "/api/v1/settings/import",
     {
       method: "POST",
@@ -730,6 +739,26 @@ export function updateKbDocument(
   });
 }
 
+export function indexKbDocument(id: number) {
+  return request<KbDocument & { index_state?: string; vector_ok?: boolean; vector_hint?: string }>(
+    `/api/v1/kb/documents/${id}/index`,
+    { method: "POST" },
+  );
+}
+
+export function indexKbLibrary(libraryId: number, limit = 10) {
+  return request<{ indexed: number; failed: number; vector_ready: number; remaining: number; error: string }>(
+    `/api/v1/kb/libraries/${libraryId}/index?limit=${limit}`,
+    { method: "POST" },
+  );
+}
+
+export function fetchKbIndexStatus(libraryId: number) {
+  return request<{ counts: Record<string, number>; total: number; pending: number }>(
+    `/api/v1/kb/libraries/${libraryId}/index-status`,
+  );
+}
+
 export function deleteKbDocument(id: number) {
   return request<boolean>(`/api/v1/kb/documents/${id}`, { method: "DELETE" });
 }
@@ -839,7 +868,7 @@ function askKbBody(
   evidenceMode: KbEvidenceMode | "",
   history: KbAskHistoryItem[],
   sessionId: number | null,
-  askKind: "answer" | "checklist",
+  askKind: KbAskKind,
   linkEnabled: "" | "on" | "off" = "",
 ) {
   return JSON.stringify({
@@ -862,7 +891,7 @@ export function askKbLibrary(
   evidenceMode: KbEvidenceMode | "",
   history: KbAskHistoryItem[] = [],
   sessionId: number | null = null,
-  askKind: "answer" | "checklist" = "answer",
+  askKind: KbAskKind = "answer",
   signal?: AbortSignal,
   linkEnabled: "" | "on" | "off" = "",
 ) {
@@ -876,6 +905,19 @@ export function askKbLibrary(
 export type KbAskStreamEvent =
   | { type: "start"; citations: KbAskResult["citations"]; used_vector?: boolean; ask_kind?: KbAskResult["ask_kind"]; evidence_mode?: KbAskResult["evidence_mode"] }
   | { type: "delta"; text: string };
+
+/** 后端 SSE 的四种帧。start/delta 给页面，error/done 由这里收尾。 */
+type KbAskStreamPayload =
+  | {
+      type: "start";
+      citations?: KbAskResult["citations"];
+      used_vector?: boolean;
+      ask_kind?: KbAskResult["ask_kind"];
+      evidence_mode?: KbAskResult["evidence_mode"];
+    }
+  | { type: "delta"; text?: string }
+  | { type: "error"; message?: string }
+  | { type: "done"; result?: KbAskResult };
 
 export async function askKbLibraryStream(
   libraryId: number,
@@ -922,9 +964,9 @@ export async function askKbLibraryStream(
     for (const chunk of chunks) {
       const line = chunk.split("\n").find((item) => item.startsWith("data:"));
       if (!line) continue;
-      let obj: { type?: string; text?: string; message?: string; result?: KbAskResult } & Partial<KbAskStreamEvent>;
+      let obj: KbAskStreamPayload;
       try {
-        obj = JSON.parse(line.slice(5).trim());
+        obj = JSON.parse(line.slice(5).trim()) as KbAskStreamPayload;
       } catch {
         continue;
       }
@@ -934,10 +976,10 @@ export async function askKbLibraryStream(
       if (obj.type === "start") {
         onEvent?.({
           type: "start",
-          citations: (obj as { citations?: KbAskResult["citations"] }).citations || [],
-          used_vector: (obj as { used_vector?: boolean }).used_vector,
-          ask_kind: (obj as { ask_kind?: KbAskResult["ask_kind"] }).ask_kind,
-          evidence_mode: (obj as { evidence_mode?: KbAskResult["evidence_mode"] }).evidence_mode,
+          citations: obj.citations || [],
+          used_vector: obj.used_vector,
+          ask_kind: obj.ask_kind,
+          evidence_mode: obj.evidence_mode,
         });
       }
       if (obj.type === "delta" && obj.text) {

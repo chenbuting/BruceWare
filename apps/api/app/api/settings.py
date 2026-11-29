@@ -8,10 +8,19 @@ from typing import Any, Literal
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
-from app.core.ai import chat_complete, clear_embed_fail, llm_public
+from app.core.ai import chat_complete, clear_embed_fail, embedding_profile, llm_public
+from app.kb.indexing import mark_all_stale
 from app.kb.milvus_store import milvus_public, reset_milvus_client
 from app.core.config import describe_database, get_settings, resolve_database_url
-from app.core.generated import generated_info, move_app_data, sqlite_path_for, uses_local_sqlite
+from app.core.generated import (
+    app_data_dir_for,
+    generated_info,
+    has_app_data,
+    move_app_data,
+    sqlite_current_path,
+    sqlite_path_for,
+    uses_local_sqlite,
+)
 from app.core.local_settings import (
     build_database_url,
     get_effective_database_url,
@@ -20,7 +29,7 @@ from app.core.local_settings import (
     save_local_settings,
 )
 from app.core.response import fail, ok
-from app.db.session import connect_database, dispose_database, get_database_url, ping_database, try_connect
+from app.db.session import connect_database, dispose_database, get_database_url, new_session, ping_database, try_connect
 
 router = APIRouter()
 
@@ -155,6 +164,7 @@ def save_llm(form: LlmForm):
 
     settings = get_settings()
     existing = load_local_settings(settings.repo_root)
+    old_profile = embedding_profile()
     old = existing.get("llm") if isinstance(existing.get("llm"), dict) else {}
     key = form.api_key.strip() or str(old.get("api_key") or "")
     image_key = form.image_api_key.strip() or str(old.get("image_api_key") or "")
@@ -182,6 +192,15 @@ def save_llm(form: LlmForm):
         reset_milvus_client()
     save_local_settings(settings.repo_root, existing)
     clear_embed_fail()
+    if embedding_profile() != old_profile:
+        # 换了向量模型或地址：旧向量不能再用，标成待重算，不在提问时偷偷重算。
+        db = new_session()
+        try:
+            mark_all_stale(db)
+        except Exception:
+            db.rollback()
+        finally:
+            db.close()
     return ok(_settings_payload())
 
 
@@ -311,29 +330,64 @@ def save_files(form: FilesForm):
     files = existing.get("files") if isinstance(existing.get("files"), dict) else {}
     old_root = str(files.get("root") or "").strip()
     local_sqlite = uses_local_sqlite(existing)
+    follow = bool(files.get("generated_follow"))
+    old_pack = app_data_dir_for(old_root, follow)
+    new_pack = app_data_dir_for(str(path), True)
+    same_pack = False
+    try:
+        same_pack = old_pack.resolve() == new_pack.resolve()
+    except OSError:
+        pass
+    if not form.move_generated and not same_pack and has_app_data(old_root, follow):
+        return fail("已有项目文件或数据库。换根目录要选一起搬；不搬会找不到原件。")
+    old_url = get_database_url() or get_effective_database_url(settings.database_url, settings.repo_root)
+    moved_db: list[Path] = []
     if form.move_generated:
         if local_sqlite:
             dispose_database()
         try:
-            move_app_data(old_root, str(path))
+            moved_db = move_app_data(old_root, str(path), move_db=local_sqlite)
         except ValueError as exc:
             if local_sqlite:
-                init_url = get_effective_database_url(settings.database_url, settings.repo_root)
-                connect_database(init_url)
+                connect_database(old_url)
             return fail(str(exc))
         except OSError as exc:
             if local_sqlite:
-                init_url = get_effective_database_url(settings.database_url, settings.repo_root)
-                connect_database(init_url)
+                connect_database(old_url)
             return fail(f"搬家失败：{exc}")
     files["root"] = str(path)
     files["generated_follow"] = True
     existing["files"] = files
-    next_url = _point_sqlite_to_pack(existing, str(path))
-    save_local_settings(settings.repo_root, existing)
+    current_db = sqlite_current_path(existing)
+    db_has_data = current_db.is_file() and current_db.stat().st_size > 0
+    # 没搬文件、旧库又有数据时，不要把库指到新位置，否则会连到一个空库。
+    next_url = _point_sqlite_to_pack(existing, str(path)) if (form.move_generated or not db_has_data) else None
+    try:
+        save_local_settings(settings.repo_root, existing)
+    except Exception as exc:
+        if local_sqlite:
+            connect_database(old_url)
+        return fail(f"设置没保存，旧库还留着：{exc}")
     if next_url:
-        connect_database(next_url)
+        try:
+            connect_database(next_url)
+        except Exception as exc:
+            return fail(f"根目录已保存，但新位置的数据库连不上：{exc}。旧库还留着。")
+    # 设置和新库都确认可用后，才删旧的源库；删不掉就留着，不影响使用。
+    for item in moved_db:
+        _remove_sqlite_files(item)
     return ok(_settings_payload())
+
+
+def _remove_sqlite_files(path: Path) -> None:
+    """删掉搬走的源库和它的 WAL/SHM，删不掉就算了。"""
+
+    for item in (path, Path(str(path) + "-wal"), Path(str(path) + "-shm")):
+        try:
+            if item.is_file():
+                item.unlink()
+        except OSError:
+            continue
 
 
 def _sftp_payload(form: SftpForm) -> dict:

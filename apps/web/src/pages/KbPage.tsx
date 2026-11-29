@@ -15,6 +15,7 @@ import {
   fetchKbDocumentAssets,
   fetchKbDocumentChunks,
   fetchKbDocumentText,
+  fetchKbIndexStatus,
   fetchKbReadyText,
   fetchKbDocuments,
   fetchKbFolders,
@@ -26,6 +27,8 @@ import {
   fetchKbSessions,
   fetchKbWikis,
   generateKbWiki,
+  indexKbDocument,
+  indexKbLibrary,
   kbAssetFileUrl,
   kbDocumentFileUrl,
   kbDocumentReadyFileUrl,
@@ -521,6 +524,7 @@ export function KbPage() {
   const [folders, setFolders] = useState<KbFolder[]>([]);
   const [folderId, setFolderId] = useState<number | null>(null);
   const [docs, setDocs] = useState<KbDocument[]>([]);
+  const [indexPending, setIndexPending] = useState(0);
   const [query, setQuery] = useState("");
   const [tag, setTag] = useState("");
   const [error, setError] = useState("");
@@ -611,6 +615,16 @@ export function KbPage() {
   async function loadDocs(id: number, currentFolder: number | null, q = query, tagText = tag) {
     const data = await fetchKbDocuments(id, q.trim() || tagText.trim() ? null : currentFolder, q, tagText);
     setDocs(data.items);
+    void loadIndexStatus(id);
+  }
+
+  async function loadIndexStatus(id: number) {
+    try {
+      const data = await fetchKbIndexStatus(id);
+      setIndexPending(data.pending);
+    } catch {
+      setIndexPending(0);
+    }
   }
 
   async function reloadAll(id?: number | null, currentFolder?: number | null) {
@@ -618,6 +632,7 @@ export function KbPage() {
     if (!lib) {
       setFolders([]);
       setDocs([]);
+      setIndexPending(0);
       return;
     }
     await loadFolders(lib.id);
@@ -1351,6 +1366,27 @@ export function KbPage() {
           范围
         </button>
         <div className="ml-auto flex items-center gap-2">
+          {indexPending > 0 ? (
+            <button
+              type="button"
+              className={btnClass}
+              title="切片并算向量；一次最多处理 5 份，可重复点"
+              disabled={busy || libraryId == null}
+              onClick={() => {
+                if (libraryId == null) return;
+                run(async () => {
+                  const result = await indexKbLibrary(libraryId, 5);
+                  await loadDocs(libraryId, folderId);
+                  const bad = result.failed ? `，${result.failed} 份没成` : "";
+                  const left = result.remaining ? `，还剩 ${result.remaining} 份` : "";
+                  const noVec = result.indexed > result.vector_ready ? `，${result.indexed - result.vector_ready} 份只切了片` : "";
+                  setHint(`已处理 ${result.indexed} 份${noVec}${bad}${left}。`);
+                });
+              }}
+            >
+              索引 {indexPending}
+            </button>
+          ) : null}
           <button
             type="button"
             className="h-[30px] border border-[var(--ok)] bg-[var(--ok)] px-3 text-[13px] text-white disabled:opacity-50"
@@ -1654,6 +1690,17 @@ export function KbPage() {
                       <div className="hidden text-[12px] text-[var(--muted)] sm:block">{shortDate(item.updated_at)}</div>
                       <RowMenu
                         items={[
+                          {
+                            label: item.index_state === "vector_ready" ? "重算索引" : "索引",
+                            disabled: rowBusy,
+                            onClick: () =>
+                              run(async () => {
+                                const row = await indexKbDocument(item.id);
+                                applyDoc(row);
+                                await loadIndexStatus(item.library_id);
+                                setHint(row.vector_hint || "已索引。");
+                              }),
+                          },
                           {
                             label: "编辑",
                             disabled: rowBusy,

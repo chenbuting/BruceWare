@@ -60,6 +60,7 @@ def connect_database(url: str) -> None:
     _ensure_kb_asset_columns(_Db.engine)
     _ensure_kb_chunk_columns(_Db.engine)
     _ensure_drive_columns(_Db.engine)
+    _backfill_kb_index_state(_Db.engine)
 
 
 def _import_model_modules() -> None:
@@ -108,15 +109,68 @@ def _ensure_kb_columns(engine: Engine) -> None:
     if "kb_documents" not in inspector.get_table_names():
         return
     cols = {item["name"] for item in inspector.get_columns("kb_documents")}
+    additions = {
+        "search_text": "TEXT DEFAULT ''",
+        "vector_stamp": "VARCHAR(40) DEFAULT ''",
+        "disabled": "INTEGER DEFAULT 0",
+        "sheet_json": "TEXT DEFAULT ''",
+        "clean_text": "TEXT DEFAULT ''",
+        "clean_edited": "INTEGER DEFAULT 0",
+        "index_state": "VARCHAR(20) DEFAULT ''",
+        "index_error": "VARCHAR(200) DEFAULT ''",
+        "chunk_count": "INTEGER DEFAULT 0",
+        "indexed_chars": "INTEGER DEFAULT 0",
+        "total_chars": "INTEGER DEFAULT 0",
+    }
     with engine.begin() as conn:
-        if "search_text" not in cols:
-            conn.execute(text("ALTER TABLE kb_documents ADD COLUMN search_text TEXT DEFAULT ''"))
-        if "vector_stamp" not in cols:
-            conn.execute(text("ALTER TABLE kb_documents ADD COLUMN vector_stamp VARCHAR(40) DEFAULT ''"))
-        if "disabled" not in cols:
-            conn.execute(text("ALTER TABLE kb_documents ADD COLUMN disabled INTEGER DEFAULT 0"))
-        if "sheet_json" not in cols:
-            conn.execute(text("ALTER TABLE kb_documents ADD COLUMN sheet_json TEXT DEFAULT ''"))
+        for name, ddl in additions.items():
+            if name not in cols:
+                conn.execute(text(f"ALTER TABLE kb_documents ADD COLUMN {name} {ddl}"))
+
+
+def _backfill_kb_index_state(engine: Engine) -> None:
+    """旧库补索引状态。只处理 index_state 为空的资料，跑过一次就不再动。"""
+
+    inspector = inspect(engine)
+    if "kb_documents" not in inspector.get_table_names():
+        return
+    cols = {item["name"] for item in inspector.get_columns("kb_documents")}
+    if "index_state" not in cols:
+        return
+    length_fn = "char_length" if engine.dialect.name == "postgresql" else "LENGTH"
+    with engine.begin() as conn:
+        pending = conn.execute(
+            text("SELECT id FROM kb_documents WHERE index_state IS NULL OR index_state = ''")
+        ).fetchall()
+        if not pending:
+            return
+        grouped = {
+            int(item[0]): (int(item[1] or 0), int(item[2] or 0), int(item[3] or 0))
+            for item in conn.execute(
+                text(
+                    "SELECT document_id, COUNT(*), "
+                    "SUM(CASE WHEN embedding IS NULL OR embedding = '' OR embedding = '[]' THEN 1 ELSE 0 END), "
+                    f"SUM({length_fn}(COALESCE(text, ''))) "
+                    "FROM kb_chunks GROUP BY document_id"
+                )
+            ).fetchall()
+        }
+        for (doc_id,) in pending:
+            count, no_vec, chars = grouped.get(int(doc_id), (0, 0, 0))
+            if count == 0:
+                state = "text_ready"
+            elif no_vec:
+                state = "chunk_ready"
+            else:
+                state = "vector_ready"
+            conn.execute(
+                text(
+                    "UPDATE kb_documents SET index_state = :state, chunk_count = :count, "
+                    f"indexed_chars = :chars, total_chars = {length_fn}(COALESCE(search_text, '')) "
+                    "WHERE id = :id"
+                ),
+                {"state": state, "count": count, "chars": chars, "id": int(doc_id)},
+            )
 
 
 def _ensure_kb_asset_columns(engine: Engine) -> None:
