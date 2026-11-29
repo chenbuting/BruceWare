@@ -518,11 +518,11 @@ def _meaning_terms(question: str) -> list[str]:
     return long_terms or abbrev or [item for item in terms if len(item) >= 2]
 
 
-def match_assets_by_meaning(question: str, items: list[KbAsset]) -> list[KbAsset]:
-    """问句和图意、关键词对得上的都留下。简称也能对上全称。"""
+def match_assets_by_meaning(question: str, items: list[KbAsset], aliases: list | None = None) -> list[KbAsset]:
+    """问句和图意、关键词对得上的都留下。库里配置的叫法也能对上。"""
 
     terms = list(_meaning_terms(question))
-    for item in alias_needles(question):
+    for item in alias_needles(question, aliases):
         if item not in terms:
             terms.append(item)
     if not terms:
@@ -552,12 +552,12 @@ def need_asset_notes(question: str) -> bool:
     return bool(_NOTE_INTENT.search(text))
 
 
-def pick_assets_for_notes(question: str, items: list[KbAsset]) -> list[KbAsset]:
+def pick_assets_for_notes(question: str, items: list[KbAsset], aliases: list | None = None) -> list[KbAsset]:
     """给回答当原文的图上说明。只做字面对上，不再打一轮选图。"""
 
     if not need_asset_notes(question) or not items:
         return []
-    return match_assets_by_meaning(question, items)
+    return match_assets_by_meaning(question, items, aliases)
 
 
 def _pick_assets_by_llm(question: str, items: list[KbAsset]) -> list[KbAsset]:
@@ -605,7 +605,7 @@ def _pick_assets_by_llm(question: str, items: list[KbAsset]) -> list[KbAsset]:
     return picked
 
 
-def pick_assets_by_meaning(question: str, items: list[KbAsset]) -> list[KbAsset]:
+def pick_assets_by_meaning(question: str, items: list[KbAsset], aliases: list | None = None) -> list[KbAsset]:
     """没要图就不跑选图。对得上的直接带；对不上再问模型，失败就不带图。"""
 
     q = question.strip()
@@ -613,7 +613,7 @@ def pick_assets_by_meaning(question: str, items: list[KbAsset]) -> list[KbAsset]
         return []
     if not user_wants_images(q):
         return []
-    matched = match_assets_by_meaning(q, items)
+    matched = match_assets_by_meaning(q, items, aliases)
     if matched:
         return matched
     return _pick_assets_by_llm(q, items)
@@ -641,7 +641,12 @@ def _group_assets(doc_ids: list[int], chosen: list[KbAsset]) -> dict[int, list[K
     return picked
 
 
-def assets_for_ask(db: Session, doc_ids: list[int], question: str = "") -> tuple[dict[int, list[KbAsset]], dict[int, list[KbAsset]]]:
+def assets_for_ask(
+    db: Session,
+    doc_ids: list[int],
+    question: str = "",
+    aliases: list | None = None,
+) -> tuple[dict[int, list[KbAsset]], dict[int, list[KbAsset]]]:
     """说明用图、展示用图分开。没认过字的不带。"""
 
     if not doc_ids:
@@ -650,8 +655,8 @@ def assets_for_ask(db: Session, doc_ids: list[int], question: str = "") -> tuple
         select(KbAsset).where(KbAsset.document_id.in_(doc_ids)).order_by(KbAsset.sort_order.asc(), KbAsset.id.asc())
     ).all()
     candidates = [item for item in rows if ocr_for_search(item.ocr_text or "")]
-    notes = _group_assets(doc_ids, pick_assets_for_notes(question, candidates))
-    shown = _group_assets(doc_ids, pick_assets_by_meaning(question, candidates))
+    notes = _group_assets(doc_ids, pick_assets_for_notes(question, candidates, aliases))
+    shown = _group_assets(doc_ids, pick_assets_by_meaning(question, candidates, aliases))
     return notes, shown
 
 

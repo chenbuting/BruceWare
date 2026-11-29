@@ -61,16 +61,17 @@ from app.kb.sessions import (
     save_turn,
     session_dict,
 )
-from app.kb.policy import dump_policy, parse_policy, resolve_mode
+from app.kb.policy import aliases_to_text, dump_policy, parse_policy, resolve_mode, split_words_to_text
 from app.kb.prompt_guard import DATA_RULE, neutralize, sanitize_answer_images
 from app.kb import vector_cache
 from app.kb.retrieval_index import (
     delete_document_fts,
     delete_library_fts,
     keyword_scores,
+    rebuild_library_fts,
     sync_document_fts,
 )
-from app.kb.search import folder_scope, search_terms, snippet_of
+from app.kb.search import expand_question, folder_scope, search_terms, snippet_of
 from app.kb.milvus_store import delete_library_vectors, take_milvus_note
 from app.kb.indexing import PENDING_STATES, run_index, state_hint
 from app.kb.vector import (
@@ -124,6 +125,9 @@ class PolicyIn(BaseModel):
     link_hops: int = 3
     audit_mode: str = "rules"
     auto_index_on_upload: bool = False
+    aliases: str = Field(default="", max_length=2000)
+    split_words: str = Field(default="", max_length=500)
+    id_labels: str = Field(default="", max_length=500)
 
 
 class WikiIn(BaseModel):
@@ -244,6 +248,9 @@ def _library_dict(row: KbLibrary) -> dict:
         "link_enabled": policy["link_enabled"],
         "link_hops": policy["link_hops"],
         "audit_mode": policy["audit_mode"],
+        "aliases": aliases_to_text(policy["aliases"]),
+        "split_words": split_words_to_text(policy["split_words"]),
+        "id_labels": split_words_to_text(policy["id_labels"]),
         "created_at": _iso(row.created_at),
     }
 
@@ -399,6 +406,9 @@ def update_library_policy(library_id: int, body: PolicyIn, db: Session = Depends
         body.link_hops,
         body.audit_mode,
         body.auto_index_on_upload,
+        body.aliases,
+        body.split_words,
+        body.id_labels,
     )
     db.commit()
     db.refresh(row)
@@ -937,157 +947,72 @@ def _ask_kind(raw: str | None) -> str:
     return "answer"
 
 
-_MATERIAL_SKIP = {
-    "给我",
-    "一下",
-    "帮我",
-    "请把",
-    "原件",
-    "资料",
-    "文件",
-    "这个",
-    "那个",
-    "相关",
-    "所有",
-    "全部",
-    "看看",
-    "出来",
-    "有没有",
-    "没有",
-    "有吗",
-    "是不是",
-}
-
-
-def _doc_name(row) -> str:
-    return f"{row.title or ''} {row.file_name or ''} {row.tags or ''}".lower()
-
-
-def _material_terms(question: str) -> tuple[list[str], list[str]]:
-    """只从这一句拿年份和词。25年按 2025 年理解。"""
-
-    text = question or ""
-    years = re.findall(r"(?:19|20)\d{2}", text)
-    for short in re.findall(r"(?<!\d)(\d{2})年", text):
-        number = int(short)
-        full = str(2000 + number) if number <= 39 else str(1900 + number)
-        if full not in years:
-            years.append(full)
-    terms: list[str] = []
-    for part in re.findall(r"[\u4e00-\u9fff]{2,}", text):
-        for piece in re.split(r"[的了把将要和与及]", part):
-            word = piece.strip()
-            changed = True
-            while changed and word:
-                changed = False
-                for stop in _MATERIAL_SKIP:
-                    if word.startswith(stop):
-                        word = word[len(stop) :]
-                        changed = True
-                    if word.endswith(stop):
-                        word = word[: -len(stop)]
-                        changed = True
-            if len(word) >= 2 and word not in _MATERIAL_SKIP and word not in terms:
-                terms.append(word)
-    terms.sort(key=len, reverse=True)
-    return years, terms[:8]
-
-
-def _followup_years(question: str, prev: str) -> list[str]:
-    """上一句在谈某一年时，这一句里的 25 按 2025 年理解。"""
-
-    if not prev or not _material_terms(prev)[0]:
-        return []
-    years: list[str] = []
-    for short in re.findall(r"(?<!\d)(\d{2})(?!\d)", question or ""):
-        number = int(short)
-        if number > 39:
-            continue
-        full = str(2000 + number)
-        if full not in years:
-            years.append(full)
-    return years
-
-
-def _focus_material(question: str, search_q: str) -> tuple[str, list[str]]:
-    """听懂这一句要的那一份。换了年份就不要再带上一句的年份。"""
+def _focus_material(question: str, search_q: str) -> str:
+    """听懂这一句要的那一份。不补用户没写的年份，也不按年份过滤。"""
 
     prev = ""
     if "\n" in (search_q or ""):
         head = search_q.split("\n", 1)[0].strip()
         if head and head != (question or "").strip():
             prev = head
-    years, _terms = _material_terms(question)
-    if not years:
-        years = _followup_years(question, prev)
-    focused = ""
-    if llm_public().get("has_key"):
-        try:
-            text = chat_complete(
-                [
-                    {"role": "system", "content": "你只把这一句要的资料说清楚，不回答问题。"},
-                    {
-                        "role": "user",
-                        "content": (
-                            "上一句只用来听懂「还有、那个、也要」指哪一类资料。"
-                            "只写这一句要的那一份：年份写成四位数，资料用文件名里可能出现的叫法。"
-                            "这一句换了年份，就不要写上一句的年份。"
-                            "不要解释。不超过40字。\n\n"
-                            f"上一句：{prev or '无'}\n这一句：{question}"
-                        ),
-                    },
-                ],
-                timeout=18,
-            )
-            focused = " ".join((text or "").split())[:80]
-        except Exception:
-            focused = ""
-    heard, _heard_terms = _material_terms(focused)
-    if not years:
-        years = heard
-    query = focused or question
-    for year in years:
-        if year not in query:
-            query = f"{query}\n{year}"
-    return query, years
+    if not llm_public().get("has_key"):
+        return question
+    try:
+        text = chat_complete(
+            [
+                {"role": "system", "content": "你只把这一句要的资料说清楚，不回答问题。"},
+                {
+                    "role": "user",
+                    "content": (
+                        "上一句只用来听懂「还有、那个、也要」指哪一类资料。"
+                        "只写这一句要的那一份，用资料里可能出现的叫法。"
+                        "用户没写的年份、编号，不要补。不要解释。不超过40字。\n\n"
+                        f"上一句：{prev or '无'}\n这一句：{question}"
+                    ),
+                },
+            ],
+            timeout=18,
+        )
+    except Exception:
+        return question
+    focused = " ".join((text or "").split())[:80]
+    return focused or question
 
 
 def _materials_choose(
     db: Session, library_id: int, question: str, search_q: str, rows: list, chunk_best: dict
-) -> tuple[list, bool, list[str]]:
-    """按语义和向量挑。这一句要了哪一年，就去掉另一年。"""
+) -> tuple[list, bool]:
+    """按语义和向量挑。不按年份把其它资料滤掉。"""
 
-    query, years = _focus_material(question, search_q)
+    query = _focus_material(question, search_q)
+    lib = db.get(KbLibrary, library_id)
+    aliases = parse_policy(lib)["aliases"] if lib is not None else []
+    query = expand_question(query, aliases)
     kw_scores = keyword_scores(db, library_id, query, rows)
     ranked = hybrid_rank(query, rows, chunk_best, top_k=8, kw_scores=kw_scores)
     used_vector = bool(chunk_best)
-    picked: list[tuple[object, float]] = []
-    for row, score, _pieces in ranked:
-        found = re.findall(r"(?:19|20)\d{2}", _doc_name(row))
-        if years and found and not any(year in found for year in years):
-            continue
-        picked.append((row, score))
-    if years:
-        exact = [(row, score) for row, score in picked if any(year in _doc_name(row) for year in years)]
-        if exact:
-            picked = exact
+    picked = [(row, score) for row, score, _pieces in ranked]
     if not picked:
-        return [], used_vector, years
+        return [], used_vector
     best = picked[0][1]
     floor = max(0.28, best * 0.72)
     kept = [row for row, score in picked if score >= floor]
-    return kept[:3], used_vector, years
+    return kept[:3], used_vector
 
 
-def _material_one_page(question: str) -> bool:
-    """点名只要封面、某一页、其中一张时，不把整组都交出去。"""
+def _material_one_page(question: str, split_words: list[str] | None = None) -> bool:
+    """点名只要某一页时，不把整组都交出去。具体叫法看这个库填的换份词。"""
 
     text = question or ""
     if re.search(r"其中一[张页个]|某一[张页]", text):
         return True
-    if re.search(r"只[要给看]", text) and re.search(r"封面|一[张页]|第\s*\d+\s*页", text):
+    if re.search(r"第\s*\d+\s*页", text):
         return True
-    return bool(re.search(r"第\s*\d+\s*页", text))
+    if not re.search(r"只[要给看]", text):
+        return False
+    if re.search(r"一[张页]", text):
+        return True
+    return any(word and word in text for word in (split_words or []))
 
 
 def _question_marks(question: str) -> list[str]:
@@ -1135,17 +1060,30 @@ def _page_text(item) -> str:
     return f"{item.alt_text or ''}\n{ocr_for_search(item.ocr_text or '')}"
 
 
-def _page_ids(text: str) -> set[str]:
-    """一页上能认出的编号、型号。用来判断还是不是同一份。"""
+def _id_token(raw: str) -> str:
+    """收成可比的编号。太短的丢掉，避免把普通数字当成另一份。"""
+
+    token = re.sub(r"\s+", "", raw or "").lower().strip("，,。.;；:：")
+    return token if len(token) >= 4 else ""
+
+
+def _page_ids(text: str, labels: list[str] | None = None) -> set[str]:
+    """认编号的形状：冒号后面、带横线的型号、字第几号、长数字。库里填的词出现在编号前也认。"""
 
     found: set[str] = set()
-    for match in re.finditer(
-        r"(?:报告编号|检验编号|合同编号|合同号|证书号|编号|型号规格|型号)\s*[:：是]?\s*([A-Za-z0-9（）()字第\-－—×xX.+/]{4,48})",
-        text,
-    ):
-        token = re.sub(r"\s+", "", match.group(1)).lower().strip("，,。.;；")
-        if len(token) >= 4:
+    body = text or ""
+    for match in re.finditer(r"[:：]\s*([A-Za-z0-9（）()字第\-－—×xX.+/]{4,48})", body):
+        token = _id_token(match.group(1))
+        if token:
             found.add(token)
+    for word in labels or []:
+        if not word:
+            continue
+        pattern = re.escape(word) + r"\s*[:：是]?\s*([A-Za-z0-9（）()字第\-－—×xX.+/]{4,48})"
+        for match in re.finditer(pattern, body):
+            token = _id_token(match.group(1))
+            if token:
+                found.add(token)
     for match in re.finditer(r"[A-Za-z]{2,}[-－—][A-Za-z0-9]{2,}(?:[-－—/×xX.+][A-Za-z0-9]+)*", text):
         found.add(re.sub(r"[\s\-－—]", "", match.group(0)).lower())
     for match in re.finditer(r"字第\s*0*(\d{3,})\s*号", text):
@@ -1188,11 +1126,16 @@ def _stamp_ids(page_sets: list[set[str]]) -> set[str]:
     return stamps
 
 
-def _material_groups(assets: list) -> list[list]:
-    """连续的图，同一份的页归成一组。没有编号的页跟着当前这份。分不出界限时就是一整组。"""
+def _material_groups(
+    assets: list,
+    split_words: list[str] | None = None,
+    id_labels: list[str] | None = None,
+) -> list[list]:
+    """连续的图，同一份的页归成一组。换份词和不同编号用来切开。分不出界限时就是一整组。"""
 
+    words = [word for word in (split_words or []) if word]
     texts = [_page_text(item) for item in assets]
-    raw_sets = [_page_ids(text) for text in texts]
+    raw_sets = [_page_ids(text, id_labels) for text in texts]
     stamps = _stamp_ids(raw_sets)
     groups: list[list] = []
     current: list = []
@@ -1200,17 +1143,13 @@ def _material_groups(assets: list) -> list[list]:
     prev_last = False
     for item, text, raw in zip(assets, texts, raw_sets):
         ids = raw - stamps
-        cover = "封面" in text
-        another = bool(re.search(r"另一份|新的一份|下一份|又是一份", text))
-        same = bool(re.search(r"编号不变|编号还是|编号没变|型号和编号没变|还是同一个", text))
+        hint = any(word in text for word in words)
         start_new = False
-        if current and another:
+        if current and hint:
             start_new = True
-        elif current and cover and ids and current_ids and not (ids & current_ids):
+        elif current and ids and current_ids and not (ids & current_ids):
             start_new = True
-        elif current and ids and current_ids and not (ids & current_ids) and not same:
-            start_new = True
-        elif current and prev_last and (cover or bool(re.search(r"第\s*1\s*页", text))):
+        elif current and prev_last and re.search(r"第\s*1\s*页", text):
             start_new = True
         if start_new:
             groups.append(current)
@@ -1225,7 +1164,12 @@ def _material_groups(assets: list) -> list[list]:
     return groups
 
 
-def _apply_manual_groups(assets: list, manual: list[dict]) -> list[tuple[list, str]]:
+def _apply_manual_groups(
+    assets: list,
+    manual: list[dict],
+    split_words: list[str] | None = None,
+    id_labels: list[str] | None = None,
+) -> list[tuple[list, str]]:
     """圈过的连续图号自成一组。没圈到的仍自动分组。"""
 
     covered: set[int] = set()
@@ -1239,7 +1183,7 @@ def _apply_manual_groups(assets: list, manual: list[dict]) -> list[tuple[list, s
         covered.update(asset_figure_no(item) for item in chosen)
         packed.append((chosen, str(group.get("name") or "").strip()))
     rest = [item for item in assets if asset_figure_no(item) not in covered]
-    for group in _material_groups(rest):
+    for group in _material_groups(rest, split_words, id_labels):
         packed.append((group, ""))
     return packed
 
@@ -1294,7 +1238,7 @@ def _compact_needle(text: str) -> str:
 
 
 def _one_from_groups(question: str, groups: list[list]):
-    """只要一张时，在对上的组里挑封面、第几页，或最对得上的那一页。"""
+    """只要一张时，先对第几页，再挑问句原词出现的那一页。"""
 
     pages = [item for group in groups for item in group]
     if not pages:
@@ -1305,10 +1249,6 @@ def _one_from_groups(question: str, groups: list[list]):
         found = [item for item in pages if re.search(rf"第\s*{token}\s*页", _page_text(item))]
         if found:
             return found[0]
-    if "封面" in (question or ""):
-        covers = [item for item in pages if "封面" in _page_text(item)]
-        if covers:
-            return covers[0]
     needles = [_compact_needle(item) for item in _material_needles(question)]
     best = pages[0]
     best_score = -1
@@ -1324,22 +1264,28 @@ def _one_from_groups(question: str, groups: list[list]):
     return best
 
 
-def _material_images(question: str, assets: list, manual: list[dict] | None = None) -> tuple[list, str]:
+def _material_images(
+    question: str,
+    assets: list,
+    manual: list[dict] | None = None,
+    split_words: list[str] | None = None,
+    id_labels: list[str] | None = None,
+) -> tuple[list, str]:
     """要一份就给整组。点名一张就给那一页。圈过的组优先。分不出组就整份交出去。"""
 
     if not assets:
         return [], "没有抽出图，可以打开原件。"
     saved = manual or []
     if saved:
-        packed = _apply_manual_groups(assets, saved)
+        packed = _apply_manual_groups(assets, saved, split_words, id_labels)
     else:
-        packed = [(group, "") for group in _material_groups(assets)]
+        packed = [(group, "") for group in _material_groups(assets, split_words, id_labels)]
     if len(packed) <= 1 and not any(name for _group, name in packed):
         return assets, f"图上分不出一份一份，图 {len(assets)} 张。"
     hit, how = _pick_tight_groups(question, packed)
     if not hit:
         return [], "图上的字对不上你要的那一份，可以打开原件。"
-    if _material_one_page(question):
+    if _material_one_page(question, split_words):
         chosen = _one_from_groups(question, hit)
         if chosen is None:
             return [], "图上的字对不上你要的那一张，可以打开原件。"
@@ -1363,18 +1309,21 @@ def _materials_early(
 ) -> dict:
     """拿资料：用语义和向量找文件，不看严格或宽松，也不写成回答。"""
 
-    picked, used_vector, years = _materials_choose(
+    picked, used_vector = _materials_choose(
         db, library_id, question, search_q, rows, chunk_best
     )
+    lib = db.get(KbLibrary, library_id)
+    policy = parse_policy(lib) if lib is not None else {}
+    split_words = policy.get("split_words") or []
+    id_labels = policy.get("id_labels") or []
     for row in picked:
         _fill_assets(row, db)
     if db.dirty:
         db.commit()
     how = "按语义和向量找的" if used_vector else "按关键词找的，向量没参与"
-    asked = f"只要 {'、'.join(years)} 年的。" if years else ""
     if not picked:
         return {
-            "answer": f"没有对上的资料。{asked}{how}。",
+            "answer": f"没有对上的资料。{how}。",
             "citations": [],
             "used_llm": False,
             "evidence_mode": "",
@@ -1383,10 +1332,10 @@ def _materials_early(
             "ask_kind": "materials",
         }
     citations = []
-    lines = [f"找到 {len(picked)} 份。{asked}{how}，按文件分开交给你。"]
+    lines = [f"找到 {len(picked)} 份。{how}，按文件分开交给你。"]
     for index, row in enumerate(picked, start=1):
         assets = list_doc_assets(db, row.id)
-        chosen, note = _material_images(question, assets, image_groups(row))
+        chosen, note = _material_images(question, assets, image_groups(row), split_words, id_labels)
         pictures = [asset_dict(item) for item in chosen]
         title = row.title or row.file_name
         citations.append({"id": row.id, "title": title, "score": 1, "images": pictures})
@@ -1825,11 +1774,11 @@ def _prepare_ask(library_id: int, body: AskIn, db):
         rows = [row for row in rows if row.folder_id in scope]
     rows = [row for row in rows if not row.disabled]
     history = _ask_history(body.history)
-    search_q = _rewrite_search(_search_question(question, history))
+    policy = parse_policy(lib)
+    search_q = expand_question(_rewrite_search(_search_question(question, history)), policy["aliases"])
     # 提问只读：只对已索引好的资料做向量召回，不在请求里补正文、抽图或算向量。
     vector_ids = {row.id for row in rows if (row.index_state or "") == "vector_ready"}
     chunk_best = score_chunks(db, library_id, search_q, vector_ids)
-    policy = parse_policy(lib)
     if ask_kind == "materials":
         early = _materials_early(db, library_id, question, search_q, rows, chunk_best)
         if policy["audit_mode"] != "off":
@@ -1866,7 +1815,9 @@ def _prepare_ask(library_id: int, body: AskIn, db):
     citations = []
     blocks = []
     use_notes = policy["wiki_enabled"] and mode == "loose"
-    note_pics, show_pics = assets_for_ask(db, [row.id for row, _score, _snip in ranked_full], search_q)
+    note_pics, show_pics = assets_for_ask(
+        db, [row.id for row, _score, _snip in ranked_full], search_q, policy["aliases"]
+    )
     for index, (row, score, snippet) in enumerate(ranked_full, start=1):
         shown = [] if ask_kind == "checklist" else show_pics.get(row.id, [])
         citations.append(
@@ -2526,6 +2477,8 @@ def index_library(
             done += 1
             if state == "vector_ready":
                 vectors += 1
+    # 关键词索引只在点索引时补齐，提问时发现不齐会退回逐篇打分。
+    rebuild_library_fts(db, library_id)
     remaining = db.scalar(
         select(func.count())
         .select_from(KbDocument)

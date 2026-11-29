@@ -162,8 +162,9 @@ def keyword_scores(
             ).scalar()
             or 0
         )
+        # 索引不齐就退回逐篇打分。补索引只在点「索引」时做，不在这次提问里建。
         if indexed < len(doc_ids):
-            rebuild_library_fts(db, library_id)
+            return None
     except Exception:
         return None
     match = _match_query(question)

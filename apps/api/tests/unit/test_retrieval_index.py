@@ -19,7 +19,7 @@ if str(_API_ROOT) not in sys.path:
 from app.db.session import connect_database, dispose_database, get_engine, new_session  # noqa: E402
 from app.kb import vector_cache  # noqa: E402
 from app.kb.models import KbChunk, KbDocument, KbLibrary  # noqa: E402
-from app.kb.retrieval_index import keyword_scores, sync_document_fts  # noqa: E402
+from app.kb.retrieval_index import keyword_scores, rebuild_library_fts, sync_document_fts  # noqa: E402
 from app.data.tables import list_table_names  # noqa: E402
 
 
@@ -89,6 +89,10 @@ def test_fts_rebuilds_when_missing():
         )
         db.add(second)
         db.commit()
+        # 提问发现索引不齐时不补建，退回逐篇。点索引才会整库补上。
+        skipped = keyword_scores(db, lib.id, "合同金额", [first, second], min_docs=1)
+        assert skipped is None
+        assert rebuild_library_fts(db, lib.id)
         scores = keyword_scores(db, lib.id, "合同金额", [first, second], min_docs=1)
         assert scores is not None
         assert scores.get(second.id, 0) > 0

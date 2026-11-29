@@ -263,6 +263,9 @@ export type KbLibrary = {
   link_enabled: boolean;
   link_hops: number;
   audit_mode: "off" | "rules";
+  aliases: string;
+  split_words: string;
+  id_labels: string;
   created_at: string;
 };
 

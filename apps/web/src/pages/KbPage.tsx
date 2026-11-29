@@ -578,6 +578,9 @@ export function KbPage() {
   const [auditMode, setAuditMode] = useState<"off" | "rules">("rules");
   const [libMode, setLibMode] = useState<KbEvidenceMode>("strict");
   const [libRule, setLibRule] = useState("");
+  const [aliasesText, setAliasesText] = useState("");
+  const [splitWordsText, setSplitWordsText] = useState("");
+  const [idLabelsText, setIdLabelsText] = useState("");
   const [linkEnabled, setLinkEnabled] = useState(false);
   const [linkHops, setLinkHops] = useState("3");
   const [wikiList, setWikiList] = useState<KbWikiList | null>(null);
@@ -1180,6 +1183,9 @@ export function KbPage() {
       setAuditMode(library.audit_mode === "off" ? "off" : "rules");
       setLibMode(library.evidence_mode || "strict");
       setLibRule(library.rule || "");
+      setAliasesText(library.aliases || "");
+      setSplitWordsText(library.split_words || "");
+      setIdLabelsText(library.id_labels || "");
       setLinkEnabled(!!library.link_enabled);
       setLinkHops(String(library.link_hops || 3));
     }
@@ -2274,7 +2280,31 @@ export function KbPage() {
                   <p className="mb-2 text-[11px] leading-5 text-[var(--muted)]">
                     默认关。开了以后，一次没搜全时，会用原文里新出现的人名、编号再查，够了就停。最多跳数 1 到 8，是上限。
                   </p>
-                  <p className="text-[11px] leading-5 text-[var(--muted)]">切片长度、正文上限等参数在每份资料的「处理」里单独设置；改完只影响这一份。</p>
+                  <p className="mb-3 text-[11px] leading-5 text-[var(--muted)]">切片长度、正文上限等参数在每份资料的「处理」里单独设置；改完只影响这一份。</p>
+                  <label className="mb-1 block text-[12px] text-[var(--muted)]">说法对照</label>
+                  <textarea
+                    className={`${inputClass} mb-1 h-20 w-full py-1`}
+                    placeholder={"一行一条，例如：\n3C=强制性产品认证，CCC"}
+                    value={aliasesText}
+                    onChange={(e) => setAliasesText(e.target.value)}
+                  />
+                  <p className="mb-3 text-[11px] leading-5 text-[var(--muted)]">只对这个库生效。问到左边的词时，也会去找右边的叫法。不填就只按字面找。</p>
+                  <label className="mb-1 block text-[12px] text-[var(--muted)]">换一份的词</label>
+                  <textarea
+                    className={`${inputClass} mb-1 h-16 w-full py-1`}
+                    placeholder={"一行一个，例如：\n封面\n另一份"}
+                    value={splitWordsText}
+                    onChange={(e) => setSplitWordsText(e.target.value)}
+                  />
+                  <p className="mb-3 text-[11px] leading-5 text-[var(--muted)]">拿资料、图很多张时，看到这些词就当成新的一份。不填就不靠这些词拆。</p>
+                  <label className="mb-1 block text-[12px] text-[var(--muted)]">编号前的词</label>
+                  <textarea
+                    className={`${inputClass} mb-1 h-16 w-full py-1`}
+                    placeholder={"一行一个，例如：\n证书号\n型号"}
+                    value={idLabelsText}
+                    onChange={(e) => setIdLabelsText(e.target.value)}
+                  />
+                  <p className="text-[11px] leading-5 text-[var(--muted)]">不填也认冒号后面的编号、带横线的型号和长数字。这里只补你自己的叫法。</p>
                 </div>
               ) : null}
 
@@ -2485,7 +2515,13 @@ export function KbPage() {
                           linkEnabled,
                           hops,
                           auditMode,
+                          aliasesText,
+                          splitWordsText,
+                          idLabelsText,
                         );
+                        setAliasesText(row.aliases || "");
+                        setSplitWordsText(row.split_words || "");
+                        setIdLabelsText(row.id_labels || "");
                         setLinkHops(String(row.link_hops || hops));
                         setLibraries((items) => items.map((item) => (item.id === row.id ? row : item)));
                         setHint("已保存库规则");
