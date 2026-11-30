@@ -64,8 +64,17 @@ def test_guard_rejects_writes_and_other_tables():
         except ValueError:
             continue
         raise AssertionError(sql)
-    ok_sql = check_select("SELECT 'DELETE' FROM \"sheet_客户\" WHERE \"姓名\" LIKE '%张%'", "sheet_客户")
-    assert "DELETE" in ok_sql
+    ok_sql = check_select(
+        'SELECT a."姓名" FROM "sheet_客户" a JOIN "sheet_订单" b ON a."姓名" = b."姓名"',
+        {"sheet_客户", "sheet_订单"},
+    )
+    assert "JOIN" in ok_sql
+    try:
+        check_select('SELECT * FROM "kb_documents"', {"sheet_客户", "sheet_订单"})
+    except ValueError as exc:
+        assert "自己新建" in str(exc)
+    else:
+        raise AssertionError("系统表应该被拒绝")
     assert extract_sql("说明如下：\n```sql\nSELECT 姓名 FROM sheet_客户;\n```") == "SELECT 姓名 FROM sheet_客户"
 
 

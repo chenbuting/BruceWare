@@ -1140,11 +1140,19 @@ export function fetchAskSheets() {
   return request<{ items: AskSheet[] }>("/api/v1/ask/sheets");
 }
 
-/** 用一句话查选中的表。 */
-export function askSheet(table: string, question: string) {
-  return request<AskResult>("/api/v1/ask/query", {
+/** 先把问题写成 SQL，页面可以马上显示。 */
+export function planAskSql(question: string) {
+  return request<{ sql: string }>("/api/v1/ask/sql", {
     method: "POST",
-    body: JSON.stringify({ table, question }),
+    body: JSON.stringify({ question }),
+  });
+}
+
+/** 执行刚才写出的 SQL，并返回人话和结果行。 */
+export function runAskSql(question: string, sql: string) {
+  return request<AskResult>("/api/v1/ask/run", {
+    method: "POST",
+    body: JSON.stringify({ question, sql }),
   });
 }
 

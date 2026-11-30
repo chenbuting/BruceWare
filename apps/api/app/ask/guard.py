@@ -104,8 +104,8 @@ def extract_sql(text: str) -> str:
     return sql
 
 
-def check_select(sql: str, table_name: str) -> str:
-    """确认这是一句查询，并且只查选中的那张表。通过后返回去掉末尾分号的语句。"""
+def check_select(sql: str, allowed) -> str:
+    """确认这是一句查询，并且只查允许的那些自己的表。"""
 
     text = (sql or "").strip()
     if text.endswith(";"):
@@ -119,10 +119,13 @@ def check_select(sql: str, table_name: str) -> str:
     tables = _scan(tokens)
     if not tables:
         raise ValueError("没有写出要查的表。")
-    allowed = table_name.casefold()
+    if isinstance(allowed, str):
+        names = {allowed.casefold()}
+    else:
+        names = {str(name).casefold() for name in allowed}
     for name in tables:
-        if name.casefold() != allowed:
-            raise ValueError("只能查你选中的这张表。")
+        if name.casefold() not in names:
+            raise ValueError("只能查你自己新建的表。")
     return text
 
 

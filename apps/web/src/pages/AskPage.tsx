@@ -2,48 +2,43 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 
-import { askSheet, fetchAskSheets } from "@/api/client";
+import { fetchAskSheets, planAskSql, runAskSql } from "@/api/client";
 import type { AskResult, AskSheet } from "@/api/types";
 
 const inputClass = "w-full border border-[var(--line)] bg-[var(--paper)] px-2 py-1.5";
 
 export function AskPage() {
   const [sheets, setSheets] = useState<AskSheet[]>([]);
-  const [tableName, setTableName] = useState("");
   const [question, setQuestion] = useState("");
   const [busy, setBusy] = useState(false);
+  const [phase, setPhase] = useState<"" | "write" | "run">("");
   const [notice, setNotice] = useState("");
+  const [liveSql, setLiveSql] = useState("");
   const [result, setResult] = useState<AskResult | null>(null);
-
-  const current = sheets.find((item) => item.name === tableName) || null;
 
   useEffect(() => {
     void fetchAskSheets()
-      .then((data) => {
-        const items = data.items || [];
-        setSheets(items);
-        setTableName((prev) => (prev && items.some((item) => item.name === prev) ? prev : items[0]?.name || ""));
-      })
+      .then((data) => setSheets(data.items || []))
       .catch((err: Error) => setNotice(err.message));
   }, []);
 
-  function onPick(name: string) {
-    setTableName(name);
-    setResult(null);
-    setNotice("");
-  }
-
   async function onAsk(event: FormEvent) {
     event.preventDefault();
-    if (!current || busy) return;
+    if (busy || sheets.length === 0) return;
     setBusy(true);
+    setPhase("write");
     setNotice("");
+    setLiveSql("");
     setResult(null);
     try {
-      setResult(await askSheet(current.name, question.trim()));
+      const planned = await planAskSql(question.trim());
+      setLiveSql(planned.sql);
+      setPhase("run");
+      setResult(await runAskSql(question.trim(), planned.sql));
     } catch (err) {
       setNotice((err as Error).message);
     } finally {
+      setPhase("");
       setBusy(false);
     }
   }
@@ -51,23 +46,14 @@ export function AskPage() {
   return (
     <div className="flex min-h-0 flex-1 gap-8">
       <aside className="w-40 shrink-0 overflow-auto">
-        <div className="mb-1 px-2 text-[12px] text-[var(--muted)]">我的表</div>
+        <div className="mb-1 px-2 text-[12px] text-[var(--muted)]">一起查这些表</div>
         {sheets.length === 0 ? (
           <p className="px-2 text-[13px] text-[var(--muted)]">还没有自己的表。先到「数据」里新建一张。</p>
         ) : (
           <ul>
             {sheets.map((item) => (
-              <li key={item.name}>
-                <button
-                  type="button"
-                  title={item.name}
-                  className={`w-full truncate rounded-md px-2 py-1 text-left text-[13px] ${
-                    item.name === tableName ? "bg-[var(--paper)] font-medium text-[var(--text)]" : "text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)]"
-                  }`}
-                  onClick={() => onPick(item.name)}
-                >
-                  {item.label}
-                </button>
+              <li key={item.name} title={item.name} className="truncate px-2 py-1 text-[13px]">
+                {item.label}
               </li>
             ))}
           </ul>
@@ -76,14 +62,11 @@ export function AskPage() {
 
       <section className="min-w-0 flex-1 overflow-auto">
         {notice ? <p className="mb-3 text-[13px] text-[var(--err)]">{notice}</p> : null}
-        {!current ? (
-          <p className="text-[13px] text-[var(--muted)]">先在数据页新建一张表，再来这里提问。</p>
+        {sheets.length === 0 ? (
+          <p className="text-[13px] text-[var(--muted)]">先在数据页新建表，再来这里提问。</p>
         ) : (
           <>
-            <div className="mb-1 text-[15px] font-medium">{current.label}</div>
-            <p className="mb-3 text-[13px] text-[var(--muted)]">
-              只查这张表，不会改数据。字段：{current.columns.map((col) => col.name).join("、")}
-            </p>
+            <p className="mb-3 text-[13px] text-[var(--muted)]">不用先选表。问题会在左边这些表里查，不会改数据。</p>
             <form className="mb-5 flex flex-col gap-2" onSubmit={(event) => void onAsk(event)}>
               <textarea
                 className={`${inputClass} min-h-[96px]`}
@@ -93,18 +76,21 @@ export function AskPage() {
               />
               <div>
                 <button type="submit" className="border border-[var(--line)] bg-[var(--paper)] px-3 py-1.5" disabled={busy || !question.trim()}>
-                  {busy ? "正在查" : "提问"}
+                  {phase === "write" ? "正在写查询" : phase === "run" ? "正在运行" : "提问"}
                 </button>
               </div>
             </form>
 
+            {liveSql ? (
+              <div className="mb-4">
+                <div className="mb-1 text-[12px] text-[var(--muted)]">{phase === "run" ? "正在运行这条查询" : "实际查询"}</div>
+                <pre className="overflow-auto whitespace-pre-wrap border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-[12px]">{liveSql}</pre>
+              </div>
+            ) : null}
+
             {result ? (
               <div className="flex flex-col gap-4">
                 <p className="text-[15px]">{result.answer}</p>
-                <div>
-                  <div className="mb-1 text-[12px] text-[var(--muted)]">实际查询</div>
-                  <pre className="overflow-auto whitespace-pre-wrap border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-[12px]">{result.sql}</pre>
-                </div>
                 {result.rows.length === 0 ? (
                   <p className="text-[13px] text-[var(--muted)]">没有查到行。</p>
                 ) : (
