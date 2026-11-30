@@ -546,6 +546,8 @@ export type DriveOrder = {
 export type DataColumn = {
   name: string;
   type: "integer" | "datetime" | "number" | "text";
+  /** 数据库里的类型名，例如 VARCHAR(255)、TEXT、INTEGER */
+  sql_type?: string;
   readonly: boolean;
   primary: boolean;
   nullable: boolean;

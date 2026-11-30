@@ -12,8 +12,11 @@ from sqlalchemy.orm import Session
 
 from app.core.response import fail, ok
 from app.data.tables import (
+    add_sheet_column,
     coerce_pk,
+    create_user_sheet,
     describe_table,
+    drop_user_sheet,
     fetch_rows,
     get_row,
     list_table_names,
@@ -30,6 +33,16 @@ router = APIRouter()
 
 class RowIn(BaseModel):
     values: dict[str, Any] = Field(default_factory=dict)
+
+
+class SheetColumnIn(BaseModel):
+    name: str = ""
+    type: str = "text"
+
+
+class SheetIn(BaseModel):
+    title: str = ""
+    columns: list[SheetColumnIn] = Field(default_factory=list)
 
 
 def _table_or_fail(name: str):
@@ -167,4 +180,43 @@ def delete_row(table_name: str, row_id: str, db: Session = Depends(get_db)):
         return fail("这条记录不存在", 404)
     db.execute(delete(table).where(pk == pk_value))
     db.commit()
+    return ok(True)
+
+
+@router.post("/data/sheets")
+def create_sheet(body: SheetIn):
+    """按名称和列新建一张自己的表。"""
+
+    try:
+        name = create_user_sheet(get_engine(), body.title, [item.model_dump() for item in body.columns])
+    except ValueError as exc:
+        return fail(str(exc))
+    table = load_table(get_engine(), name)
+    if table is None:
+        return fail("表已建好，但没有读出来")
+    return ok(describe_table(table))
+
+
+@router.post("/data/sheets/{table_name}/columns")
+def create_sheet_column(table_name: str, body: SheetColumnIn):
+    """给自己的表再加一列。"""
+
+    try:
+        add_sheet_column(get_engine(), table_name, body.name, body.type)
+    except ValueError as exc:
+        return fail(str(exc))
+    table = load_table(get_engine(), table_name)
+    if table is None:
+        return fail("没有这张表", 404)
+    return ok(describe_table(table))
+
+
+@router.delete("/data/sheets/{table_name}")
+def delete_sheet(table_name: str):
+    """删除自己新建的整张表。"""
+
+    try:
+        drop_user_sheet(get_engine(), table_name)
+    except ValueError as exc:
+        return fail(str(exc))
     return ok(True)

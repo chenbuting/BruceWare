@@ -1079,6 +1079,24 @@ export function deleteDataRow(table: string, id: string) {
   });
 }
 
+export function createDataSheet(title: string, columns: { name: string; type: string }[]) {
+  return request<DataTableInfo>("/api/v1/data/sheets", {
+    method: "POST",
+    body: JSON.stringify({ title, columns }),
+  });
+}
+
+export function addDataSheetColumn(table: string, name: string, type: string) {
+  return request<DataTableInfo>(`/api/v1/data/sheets/${encodeURIComponent(table)}/columns`, {
+    method: "POST",
+    body: JSON.stringify({ name, type }),
+  });
+}
+
+export function deleteDataSheet(table: string) {
+  return request<boolean>(`/api/v1/data/sheets/${encodeURIComponent(table)}`, { method: "DELETE" });
+}
+
 export function fetchDriveKinds() {
   return request<{ items: DriveKind[] }>("/api/v1/drive/kinds");
 }

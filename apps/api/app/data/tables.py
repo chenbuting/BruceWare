@@ -7,10 +7,10 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Any
 
-from sqlalchemy import MetaData, Table, func, inspect, or_, select
+from sqlalchemy import Boolean, Column, MetaData, String, Table, func, inspect, or_, select, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
-from sqlalchemy.sql.sqltypes import Date, DateTime, Integer, Numeric
+from sqlalchemy.sql.sqltypes import Date, DateTime, Float, Integer, Numeric, Text
 
 # 向量和文件路径只展示，不让改
 _READONLY_NAMES = {
@@ -44,6 +44,130 @@ def row_lock_message(table_name: str) -> str:
     return _ROW_LOCKS.get(table_name, "")
 
 
+# 用户在数据页自己建的表，都用这个前缀，避免删到知识库等原有表。
+SHEET_PREFIX = "sheet_"
+# 新建列时用的类型。键是接口里的名字，值是写进数据库的类型。
+_SHEET_TYPES = {
+    "text": "TEXT",
+    "string": "VARCHAR(255)",
+    "integer": "INTEGER",
+    "number": "REAL",
+    "date": "DATE",
+    "datetime": "DATETIME",
+    "boolean": "BOOLEAN",
+}
+_SHEET_TYPE_HINT = "TEXT、VARCHAR、INTEGER、REAL、DATE、DATETIME、BOOLEAN"
+
+
+def is_user_sheet(table_name: str) -> bool:
+    """是不是数据页里自己新建的表。"""
+
+    return table_name.startswith(SHEET_PREFIX) and _safe_name(table_name)
+
+
+def sheet_table_name(title: str) -> str:
+    """把用户起的名字收成表名。已带前缀的不再加第二次。"""
+
+    text_name = (title or "").strip()
+    if not text_name:
+        raise ValueError("请填写表格名称")
+    physical = text_name if text_name.startswith(SHEET_PREFIX) else f"{SHEET_PREFIX}{text_name}"
+    if not _safe_name(physical) or len(physical) > 48:
+        raise ValueError("表格名称只能用文字、数字和下划线，不能有空格，也不能太长")
+    return physical
+
+
+def _column_name(name: str) -> str:
+    text_name = (name or "").strip()
+    if not _safe_name(text_name) or text_name.lower() == "id" or len(text_name) > 40:
+        raise ValueError(f"列名不合适：{name or '空'}。用文字、数字或下划线，不要用编号")
+    return text_name
+
+
+def _quote(engine: Engine, name: str) -> str:
+    return engine.dialect.identifier_preparer.quote(name)
+
+
+def refresh_tables(engine: Engine) -> None:
+    """建表或加列后清掉结构缓存，避免页面还看到旧表。"""
+
+    inspect(engine).clear_cache()
+
+
+def create_user_sheet(engine: Engine, title: str, columns: list[dict]) -> str:
+    """按用户起的名字和列，建一张自己的表。编号由数据库自动加。"""
+
+    physical = sheet_table_name(title)
+    refresh_tables(engine)
+    if physical in inspect(engine).get_table_names():
+        raise ValueError("已经有同名的表")
+    specs: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for item in columns or []:
+        col_name = _column_name(str(item.get("name") or ""))
+        kind = str(item.get("type") or "text")
+        if kind not in _SHEET_TYPES:
+            raise ValueError(f"列类型请用 {_SHEET_TYPE_HINT}")
+        if col_name in seen:
+            raise ValueError(f"列名重复：{col_name}")
+        seen.add(col_name)
+        specs.append((col_name, kind))
+    if not specs:
+        raise ValueError("至少加一列")
+    if len(specs) > 30:
+        raise ValueError("一次最多 30 列")
+    type_of = {
+        "text": Text(),
+        "string": String(255),
+        "integer": Integer(),
+        "number": Float(),
+        "date": Date(),
+        "datetime": DateTime(),
+        "boolean": Boolean(),
+    }
+    table = Table(
+        physical,
+        MetaData(),
+        Column("id", Integer, primary_key=True, autoincrement=True),
+        *[Column(col_name, type_of[kind], nullable=True) for col_name, kind in specs],
+    )
+    table.create(bind=engine)
+    refresh_tables(engine)
+    return physical
+
+
+def add_sheet_column(engine: Engine, table_name: str, column_name: str, kind: str) -> None:
+    """给自己的表再加一列。原有的行这一列先是空的。"""
+
+    if not is_user_sheet(table_name):
+        raise ValueError("只能给自己新建的表加列")
+    if load_table(engine, table_name) is None:
+        raise ValueError("没有这张表")
+    col_name = _column_name(column_name)
+    table = load_table(engine, table_name)
+    if table is not None and col_name in {col.name for col in table.columns}:
+        raise ValueError("已经有这一列")
+    sql_type = _SHEET_TYPES.get(kind or "text")
+    if not sql_type:
+        raise ValueError(f"列类型请用 {_SHEET_TYPE_HINT}")
+    stmt = f"ALTER TABLE {_quote(engine, table_name)} ADD COLUMN {_quote(engine, col_name)} {sql_type}"
+    with engine.begin() as conn:
+        conn.execute(text(stmt))
+    refresh_tables(engine)
+
+
+def drop_user_sheet(engine: Engine, table_name: str) -> None:
+    """删掉自己新建的整张表。知识库等原有表不能从这里删。"""
+
+    if not is_user_sheet(table_name):
+        raise ValueError("只能删除自己新建的表")
+    table = load_table(engine, table_name)
+    if table is None:
+        raise ValueError("没有这张表")
+    table.drop(bind=engine)
+    refresh_tables(engine)
+
+
 _TABLE_LABELS = {
     "portal_links": "网站入口",
     "resume_docs": "简历",
@@ -59,6 +183,8 @@ _TABLE_LABELS = {
     "kb_assets": "抽出的图",
     "kb_sessions": "对话",
     "kb_session_turns": "问答",
+    "drive_orders": "订单",
+    "drive_products": "货品",
 }
 
 
@@ -112,6 +238,7 @@ def describe_table(table: Table) -> dict:
             {
                 "name": col.name,
                 "type": _type_name(col),
+                "sql_type": str(col.type),
                 "readonly": column_readonly(col.name) or col.name in pk,
                 "primary": col.name in pk,
                 "nullable": bool(col.nullable),
@@ -119,7 +246,7 @@ def describe_table(table: Table) -> dict:
         )
     return {
         "name": table.name,
-        "label": _TABLE_LABELS.get(table.name, table.name),
+        "label": table.name[len(SHEET_PREFIX) :] if is_user_sheet(table.name) else _TABLE_LABELS.get(table.name, table.name),
         "columns": columns,
         "row_lock": row_lock_message(table.name),
     }
@@ -172,9 +299,16 @@ def coerce_value(col, value: Any):
         if isinstance(col.type, (DateTime, Date)):
             return None
         return None if col.nullable else ""
+    if isinstance(col.type, Boolean):
+        flag = str(value).strip().lower()
+        if flag in {"1", "true", "yes", "是"}:
+            return True
+        if flag in {"0", "false", "no", "否"}:
+            return False
+        raise ValueError("是否列请填 1、0、是或否")
     if isinstance(col.type, Integer):
         return int(value)
-    if isinstance(col.type, Numeric):
+    if isinstance(col.type, (Numeric, Float)):
         return float(value)
     if isinstance(col.type, DateTime):
         text = str(value).strip()
