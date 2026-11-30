@@ -1088,6 +1088,17 @@ export function createDataSheet(title: string, columns: { name: string; type: st
   });
 }
 
+/** 用 Excel、CSV 或 SQL 新建自己的表，并导入里面的行。 */
+export function createDataSheetFromFile(title: string, file: File) {
+  const body = new FormData();
+  body.append("title", title);
+  body.append("file", file);
+  return request<DataTableInfo & { inserted: number }>("/api/v1/data/sheets/import", {
+    method: "POST",
+    body,
+  });
+}
+
 export function addDataSheetColumn(table: string, name: string, type: string) {
   return request<DataTableInfo>(`/api/v1/data/sheets/${encodeURIComponent(table)}/columns`, {
     method: "POST",

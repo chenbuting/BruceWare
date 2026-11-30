@@ -17,8 +17,8 @@ if str(_API_ROOT) not in sys.path:
 from sqlalchemy import create_engine, select  # noqa: E402
 from sqlalchemy.orm import Session  # noqa: E402
 
-from app.data.io import export_sql, export_xlsx, import_rows, read_sql_inserts, read_table_file  # noqa: E402
-from app.data.tables import create_user_sheet, load_table  # noqa: E402
+from app.data.io import create_sheet_from_file, export_sql, export_xlsx, import_rows, read_sql_inserts, read_table_file  # noqa: E402
+from app.data.tables import create_user_sheet, drop_user_sheet, load_table  # noqa: E402
 
 
 def test_export_then_import_appends():
@@ -86,6 +86,32 @@ def test_sql_rejects_other_statements():
         "sheet_客户",
     )
     assert [row["姓名"] for row in rows] == ["甲", "乙"]
+
+
+def test_create_sheet_from_csv_imports_rows():
+    folder = tempfile.TemporaryDirectory()
+    engine = create_engine(f"sqlite:///{(Path(folder.name) / 'new.db').as_posix()}")
+    db = Session(engine)
+    try:
+        csv_text = "姓名,年龄,id\n小满,18,9\n"
+        name, count = create_sheet_from_file(engine, "客户", "客户.csv", csv_text.encode("utf-8"))
+        assert name == "sheet_客户"
+        assert count == 1
+        table = load_table(engine, name)
+        assert table is not None
+        kinds = {col.name: type(col.type).__name__ for col in table.columns}
+        assert kinds["姓名"] == "VARCHAR"
+        assert kinds["年龄"] == "INTEGER"
+        assert "id" in kinds
+        saved = db.execute(select(table)).all()
+        assert saved[0]._mapping["姓名"] == "小满"
+        assert saved[0]._mapping["年龄"] == 18
+        assert saved[0]._mapping["id"] != 9
+        drop_user_sheet(engine, name)
+    finally:
+        db.close()
+        engine.dispose()
+        folder.cleanup()
 
 
 def test_system_table_rejects_import():

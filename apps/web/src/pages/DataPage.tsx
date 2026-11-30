@@ -4,6 +4,7 @@ import {
   addDataSheetColumn,
   createDataRow,
   createDataSheet,
+  createDataSheetFromFile,
   deleteDataRow,
   deleteDataSheet,
   downloadDataTable,
@@ -164,6 +165,7 @@ export function DataPage() {
   const [sheetTitle, setSheetTitle] = useState("");
   const [sheetCols, setSheetCols] = useState<SheetColDraft[]>(blankColumns);
   const [sheetError, setSheetError] = useState("");
+  const [sheetFile, setSheetFile] = useState<File | null>(null);
   const [columnOpen, setColumnOpen] = useState(false);
   const [columnName, setColumnName] = useState("");
   const [columnType, setColumnType] = useState<SheetColDraft["type"]>("text");
@@ -267,6 +269,7 @@ export function DataPage() {
     setSheetError("");
     setSheetTitle("");
     setSheetCols(blankColumns());
+    setSheetFile(null);
     setSheetOpen(true);
   }
 
@@ -275,10 +278,14 @@ export function DataPage() {
     const columns = sheetCols.map((col) => ({ name: col.name.trim(), type: col.type })).filter((col) => col.name);
     setBusy(true);
     setSheetError("");
+    setTip("");
     try {
-      const created = await createDataSheet(sheetTitle.trim(), columns);
+      const created = sheetFile
+        ? await createDataSheetFromFile(sheetTitle.trim(), sheetFile)
+        : await createDataSheet(sheetTitle.trim(), columns);
       setSheetOpen(false);
       setQuery("");
+      if (sheetFile) setTip(`已建表，导入 ${created.inserted ?? 0} 行。`);
       await reloadTables(created.name);
     } catch (err) {
       setSheetError((err as Error).message);
@@ -625,6 +632,17 @@ export function DataPage() {
               <span className="mb-1 block text-[var(--muted)]">表格名称</span>
               <input className={inputClass} value={sheetTitle} onChange={(e) => setSheetTitle(e.target.value)} placeholder="例如：客户" />
             </label>
+            <label className="block">
+              <span className="mb-1 block text-[var(--muted)]">从文件导入（可不选）</span>
+              <input
+                className="block w-full text-[13px]"
+                type="file"
+                accept=".xlsx,.csv,.sql"
+                onChange={(e) => setSheetFile(e.target.files?.[0] || null)}
+              />
+              <span className="mt-1 block text-[12px] text-[var(--muted)]">选了 Excel、CSV 或 SQL，就按文件里的列建表并导入。不选则用手填的列。</span>
+            </label>
+            {sheetFile ? null : (
             <div className="space-y-2">
               <div className="text-[var(--muted)]">列</div>
               {sheetCols.map((col, index) => (
@@ -654,6 +672,7 @@ export function DataPage() {
                 再加一列
               </button>
             </div>
+            )}
             <button type="submit" className="border border-[var(--line)] bg-[var(--paper)] px-3 py-1.5" disabled={busy}>
               创建
             </button>

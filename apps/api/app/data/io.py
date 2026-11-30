@@ -11,7 +11,7 @@ from sqlalchemy import insert, select
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.schema import Table
 
-from app.data.tables import import_block_message, primary_column, writable_values
+from app.data.tables import create_user_sheet, drop_user_sheet, import_block_message, load_table, primary_column, writable_values
 
 # 一次最多这么多行，避免一个大文件把库灌满。
 _MAX_ROWS = 5000
@@ -364,7 +364,7 @@ def _read_value_list(text: str, index: int) -> tuple[list, int]:
         raise ValueError("这一组值没有写完")
 
 
-def _parse_insert(statement: str, table_name: str) -> list[dict]:
+def _parse_insert(statement: str, table_name: str) -> tuple[str, list[dict]]:
     """只解析追加用的 INSERT。删除、修改、建表都不执行。"""
 
     plain = _mask_sql_strings(statement).lower()
@@ -381,7 +381,7 @@ def _parse_insert(statement: str, table_name: str) -> list[dict]:
     index = _skip_sql(statement, index)
     if index < len(statement) and statement[index] == ".":
         name, index = _read_ident(statement, index + 1)
-    if name.lower() != table_name.lower():
+    if table_name and name.lower() != table_name.lower():
         raise ValueError(f"SQL 里的表是 {name}，当前是 {table_name}。请只导入当前这张表。")
     index = _skip_sql(statement, index)
     columns, index = _read_ident_list(statement, index)
@@ -399,17 +399,21 @@ def _parse_insert(statement: str, table_name: str) -> list[dict]:
         break
     if _skip_sql(statement, index) < len(statement):
         raise ValueError("这句 INSERT 后面还有认不出来的内容")
-    return rows
+    return name, rows
 
 
 def read_sql_inserts(data: bytes, table_name: str) -> list[dict]:
-    """读 .sql 里的 INSERT，变成和 Excel 一样的一行一个字典。"""
+    """读 .sql 里的 INSERT，变成和 Excel 一样的一行一个字典。表名为空时，按文件里的表来。"""
 
     rows: list[dict] = []
+    expected = table_name
     for statement in _split_sql(_decode_csv(data)):
         if not statement.strip():
             continue
-        rows.extend(_parse_insert(statement, table_name))
+        found, parsed = _parse_insert(statement, expected)
+        if not expected:
+            expected = found
+        rows.extend(parsed)
     if not rows:
         raise ValueError("没有读到 INSERT 语句。可以先导出 SQL，或写成 INSERT INTO 表名 (字段) VALUES ('值');")
     return rows
@@ -479,3 +483,171 @@ def import_rows(db: Session, table: Table, rows: list[dict]) -> int:
         db.rollback()
         raise
     return inserted
+
+
+def read_new_sheet_file(filename: str, data: bytes) -> tuple[list[str], list[dict]]:
+    """读用来新建表的文件。返回列名和数据行。"""
+
+    name = (filename or "").lower()
+    if name.endswith(".sql"):
+        rows = read_sql_inserts(data, "")
+        headers: list[str] = []
+        seen: set[str] = set()
+        for row in rows:
+            for key in row:
+                if key in seen:
+                    continue
+                seen.add(key)
+                headers.append(key)
+        return headers, rows
+    if name.endswith(".csv"):
+        reader = csv.DictReader(io.StringIO(_decode_csv(data)))
+        headers = [str(key).strip() for key in (reader.fieldnames or []) if key and str(key).strip()]
+        rows = []
+        for raw in reader:
+            rows.append({str(key).strip(): value for key, value in raw.items() if key})
+        return headers, rows
+    if name.endswith(".xlsx"):
+        book = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+        sheet = book.active
+        lines = list(sheet.iter_rows(values_only=True))
+        book.close()
+        if not lines:
+            return [], []
+        headers = [str(item).strip() if item is not None else "" for item in lines[0]]
+        headers = [item for item in headers if item]
+        rows = []
+        for line in lines[1:]:
+            item = {}
+            for key, value in zip(headers, line):
+                item[key] = "" if value is None else value
+            rows.append(item)
+        return headers, rows
+    raise ValueError("请上传 .xlsx、.csv 或 .sql")
+
+
+def _filled(value) -> bool:
+    """空值和空白不算有内容。"""
+
+    return value is not None and str(value).strip() != ""
+
+
+def _token(value) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value).strip()
+
+
+def _guess_kind(values: list) -> str:
+    """按这一列的值猜一个数据库类型。猜不准就用长文字。"""
+
+    filled = [value for value in values if _filled(value)]
+    if not filled:
+        return "text"
+    if all(_token(value).lower() in {"true", "false", "是", "否"} for value in filled):
+        return "boolean"
+    if all(_looks_int(value) for value in filled):
+        return "integer"
+    if all(_looks_number(value) for value in filled):
+        return "number"
+    date_flags = [_looks_date(value) for value in filled]
+    time_flags = [_looks_datetime(value) for value in filled]
+    if all(left or right for left, right in zip(date_flags, time_flags)):
+        return "datetime" if any(time_flags) else "date"
+    if all(len(_token(value)) <= 255 for value in filled):
+        return "string"
+    return "text"
+
+
+def _looks_int(value) -> bool:
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        return True
+    text = _token(value)
+    if text.startswith("-"):
+        text = text[1:]
+    return text.isdigit()
+
+
+def _looks_number(value) -> bool:
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, (int, float)):
+        return True
+    try:
+        float(_token(value))
+        return True
+    except ValueError:
+        return False
+
+
+def _looks_date(value) -> bool:
+    if isinstance(value, datetime):
+        return False
+    if isinstance(value, date):
+        return True
+    text = _token(value)
+    if len(text) != 10:
+        return False
+    try:
+        date.fromisoformat(text)
+        return True
+    except ValueError:
+        return False
+
+
+def _looks_datetime(value) -> bool:
+    if isinstance(value, datetime):
+        return True
+    text = _token(value)
+    if len(text) < 16:
+        return False
+    try:
+        datetime.fromisoformat(text.replace(" ", "T"))
+        return True
+    except ValueError:
+        return False
+
+
+def _has_import_values(rows: list[dict], names: set[str]) -> bool:
+    """这些列里有没有真正要写入的值。"""
+
+    for raw in rows:
+        picked = {key: raw.get(key) for key in names if key in raw}
+        if any(_filled(value) for value in picked.values()):
+            return True
+    return False
+
+
+def create_sheet_from_file(engine, title: str, filename: str, data: bytes) -> tuple[str, int]:
+    """按上传文件新建自己的表，并导入里面的行。中途失败就不留下这张表。"""
+
+    headers, rows = read_new_sheet_file(filename, data)
+    specs = []
+    seen: set[str] = set()
+    for header in headers:
+        column = str(header).strip()
+        if not column or column.lower() in {"id", "embedding"} or column in seen:
+            continue
+        seen.add(column)
+        specs.append({"name": column, "type": _guess_kind([row.get(column) for row in rows])})
+    if not specs:
+        raise ValueError("文件里没有可用的列。Excel 或 CSV 的第一行要是列名。")
+    sheet = create_user_sheet(engine, title, specs)
+    names = {item["name"] for item in specs}
+    if not _has_import_values(rows, names):
+        return sheet, 0
+    table = load_table(engine, sheet)
+    if table is None:
+        drop_user_sheet(engine, sheet)
+        raise ValueError("表已建好，但没有读出来")
+    db = Session(engine)
+    try:
+        count = import_rows(db, table, rows)
+    except Exception:
+        db.close()
+        drop_user_sheet(engine, sheet)
+        raise
+    db.close()
+    return sheet, count

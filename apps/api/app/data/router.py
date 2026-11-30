@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, File, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, insert, update
@@ -13,7 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.response import fail, ok
-from app.data.io import export_sql, export_xlsx, import_rows, read_table_file
+from app.data.io import create_sheet_from_file, export_sql, export_xlsx, import_rows, read_table_file
 from app.data.tables import (
     add_sheet_column,
     coerce_pk,
@@ -227,6 +227,25 @@ async def import_table(table_name: str, file: UploadFile = File(...), db: Sessio
     except ValueError as exc:
         return fail(str(exc))
     return ok({"inserted": count})
+
+
+@router.post("/data/sheets/import")
+async def create_sheet_by_file(title: str = Form(""), file: UploadFile = File(...)):
+    """用 Excel、CSV 或 SQL 新建自己的表，并导入里面的行。"""
+
+    raw = await file.read()
+    if len(raw) > 8 * 1024 * 1024:
+        return fail("文件太大，请不要超过 8MB")
+    try:
+        name, count = create_sheet_from_file(get_engine(), title, file.filename or "", raw)
+    except ValueError as exc:
+        return fail(str(exc))
+    table = load_table(get_engine(), name)
+    if table is None:
+        return fail("表已建好，但没有读出来")
+    data = describe_table(table)
+    data["inserted"] = count
+    return ok(data)
 
 
 @router.post("/data/sheets")
