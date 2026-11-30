@@ -86,9 +86,13 @@ def sheet_table_name(title: str) -> str:
 
 
 def _column_name(name: str) -> str:
+    """列名按表格原文来，可以是中文、空格和括号。编号 id 留给数据库自己用。"""
+
     text_name = (name or "").strip()
-    if not _safe_name(text_name) or text_name.lower() == "id" or len(text_name) > 40:
-        raise ValueError(f"列名不合适：{name or '空'}。用文字、数字或下划线，不要用编号")
+    if not text_name or text_name.lower() == "id" or len(text_name) > 40:
+        raise ValueError(f"列名不合适：{name or '空'}。不要用编号，也不要太长")
+    if any(ord(char) < 32 or char in "\"'`;\\" for char in text_name):
+        raise ValueError(f"列名不合适：{name}。不要带引号或分号")
     return text_name
 
 

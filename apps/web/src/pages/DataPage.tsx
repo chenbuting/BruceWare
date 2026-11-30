@@ -166,6 +166,8 @@ export function DataPage() {
   const [sheetCols, setSheetCols] = useState<SheetColDraft[]>(blankColumns);
   const [sheetError, setSheetError] = useState("");
   const [sheetFile, setSheetFile] = useState<File | null>(null);
+  const [sheetManual, setSheetManual] = useState(false);
+  const sheetFileRef = useRef<HTMLInputElement>(null);
   const [columnOpen, setColumnOpen] = useState(false);
   const [columnName, setColumnName] = useState("");
   const [columnType, setColumnType] = useState<SheetColDraft["type"]>("text");
@@ -270,12 +272,24 @@ export function DataPage() {
     setSheetTitle("");
     setSheetCols(blankColumns());
     setSheetFile(null);
+    setSheetManual(false);
+    if (sheetFileRef.current) sheetFileRef.current.value = "";
     setSheetOpen(true);
+  }
+
+  function useManualColumns() {
+    setSheetFile(null);
+    setSheetManual(true);
+    if (sheetFileRef.current) sheetFileRef.current.value = "";
   }
 
   async function onCreateSheet(event: FormEvent) {
     event.preventDefault();
     const columns = sheetCols.map((col) => ({ name: col.name.trim(), type: col.type })).filter((col) => col.name);
+    if (!sheetFile && columns.length === 0) {
+      setSheetError("请选一个 Excel。不用先加列，第一行表头就是列名。");
+      return;
+    }
     setBusy(true);
     setSheetError("");
     setTip("");
@@ -633,16 +647,20 @@ export function DataPage() {
               <input className={inputClass} value={sheetTitle} onChange={(e) => setSheetTitle(e.target.value)} placeholder="例如：客户" />
             </label>
             <label className="block">
-              <span className="mb-1 block text-[var(--muted)]">从文件导入（可不选）</span>
+              <span className="mb-1 block text-[var(--muted)]">Excel、CSV 或 SQL</span>
               <input
+                ref={sheetFileRef}
                 className="block w-full text-[13px]"
                 type="file"
                 accept=".xlsx,.csv,.sql"
-                onChange={(e) => setSheetFile(e.target.files?.[0] || null)}
+                onChange={(e) => {
+                  setSheetFile(e.target.files?.[0] || null);
+                  setSheetManual(false);
+                }}
               />
-              <span className="mt-1 block text-[12px] text-[var(--muted)]">选了 Excel、CSV 或 SQL，就按文件里的列建表并导入。不选则用手填的列。</span>
+              <span className="mt-1 block text-[12px] text-[var(--muted)]">不用先加列。文件第一行写什么，表里就是什么列。</span>
             </label>
-            {sheetFile ? null : (
+            {sheetFile ? null : sheetManual ? (
             <div className="space-y-2">
               <div className="text-[var(--muted)]">列</div>
               {sheetCols.map((col, index) => (
@@ -672,6 +690,10 @@ export function DataPage() {
                 再加一列
               </button>
             </div>
+            ) : (
+              <button type="button" className="text-[13px] text-[var(--muted)]" onClick={useManualColumns}>
+                不导入文件，自己填列
+              </button>
             )}
             <button type="submit" className="border border-[var(--line)] bg-[var(--paper)] px-3 py-1.5" disabled={busy}>
               创建

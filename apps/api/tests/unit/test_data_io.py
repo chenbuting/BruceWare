@@ -88,6 +88,26 @@ def test_sql_rejects_other_statements():
     assert [row["姓名"] for row in rows] == ["甲", "乙"]
 
 
+def test_create_sheet_uses_excel_headers():
+    folder = tempfile.TemporaryDirectory()
+    engine = create_engine(f"sqlite:///{(Path(folder.name) / 'head.db').as_posix()}")
+    db = Session(engine)
+    try:
+        csv_text = "客户名称,单价(元)\n小满,12.5\n"
+        name, count = create_sheet_from_file(engine, "报价", "报价.csv", csv_text.encode("utf-8"))
+        assert count == 1
+        table = load_table(engine, name)
+        assert table is not None
+        assert [col.name for col in table.columns if col.name != "id"] == ["客户名称", "单价(元)"]
+        saved = db.execute(select(table)).one()
+        assert saved._mapping["客户名称"] == "小满"
+        drop_user_sheet(engine, name)
+    finally:
+        db.close()
+        engine.dispose()
+        folder.cleanup()
+
+
 def test_create_sheet_from_csv_imports_rows():
     folder = tempfile.TemporaryDirectory()
     engine = create_engine(f"sqlite:///{(Path(folder.name) / 'new.db').as_posix()}")
