@@ -25,6 +25,8 @@ import type {
   PortalLink,
   ResumeDoc,
   SettingsInfo,
+  AskResult,
+  AskSheet,
   DataRow,
   DataRowList,
   DataTableInfo,
@@ -1095,6 +1097,44 @@ export function addDataSheetColumn(table: string, name: string, type: string) {
 
 export function deleteDataSheet(table: string) {
   return request<boolean>(`/api/v1/data/sheets/${encodeURIComponent(table)}`, { method: "DELETE" });
+}
+
+/** 下载当前表。format 为 sql 时是 INSERT 语句，否则是 Excel。 */
+export async function downloadDataTable(table: string, format: "xlsx" | "sql" = "xlsx") {
+  const query = format === "sql" ? "?format=sql" : "";
+  const res = await fetch(`/api/v1/data/tables/${encodeURIComponent(table)}/export${query}`);
+  if (!res.ok) {
+    const body = (await res.json().catch(() => null)) as { message?: string } | null;
+    throw new Error(body?.message || "导出失败");
+  }
+  const blob = await res.blob();
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = `${table}.${format}`;
+  link.click();
+  URL.revokeObjectURL(link.href);
+}
+
+export function importDataTable(table: string, file: File) {
+  const body = new FormData();
+  body.append("file", file);
+  return request<{ inserted: number }>(`/api/v1/data/tables/${encodeURIComponent(table)}/import`, {
+    method: "POST",
+    body,
+  });
+}
+
+/** 问数：只列出自己新建的表。 */
+export function fetchAskSheets() {
+  return request<{ items: AskSheet[] }>("/api/v1/ask/sheets");
+}
+
+/** 用一句话查选中的表。 */
+export function askSheet(table: string, question: string) {
+  return request<AskResult>("/api/v1/ask/query", {
+    method: "POST",
+    body: JSON.stringify({ table, question }),
+  });
 }
 
 export function fetchDriveKinds() {

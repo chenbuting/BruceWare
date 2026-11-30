@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, File, Query, UploadFile
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, insert, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.response import fail, ok
+from app.data.io import export_sql, export_xlsx, import_rows, read_table_file
 from app.data.tables import (
     add_sheet_column,
     coerce_pk,
@@ -181,6 +184,49 @@ def delete_row(table_name: str, row_id: str, db: Session = Depends(get_db)):
     db.execute(delete(table).where(pk == pk_value))
     db.commit()
     return ok(True)
+
+
+@router.get("/data/tables/{table_name}/export")
+def export_table(table_name: str, format: str = Query("xlsx"), db: Session = Depends(get_db)):
+    """把当前表下载成 Excel，或下载成 INSERT 语句。"""
+
+    table, err = _table_or_fail(table_name)
+    if err is not None:
+        return err
+    kind = (format or "xlsx").lower()
+    if kind == "sql":
+        data = export_sql(db, table)
+        filename = quote(f"{table_name}.sql")
+        media_type = "application/sql; charset=utf-8"
+    elif kind == "xlsx":
+        data = export_xlsx(db, table)
+        filename = quote(f"{table_name}.xlsx")
+        media_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    else:
+        return fail("只能导出 Excel 或 SQL")
+    return Response(
+        content=data,
+        media_type=media_type,
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{filename}"},
+    )
+
+
+@router.post("/data/tables/{table_name}/import")
+async def import_table(table_name: str, file: UploadFile = File(...), db: Session = Depends(get_db)):
+    """把 Excel、CSV 或 INSERT 语句追加进当前表。"""
+
+    table, err = _table_or_fail(table_name)
+    if err is not None:
+        return err
+    raw = await file.read()
+    if len(raw) > 8 * 1024 * 1024:
+        return fail("文件太大，请不要超过 8MB")
+    try:
+        rows = read_table_file(file.filename or "", raw, table.name)
+        count = import_rows(db, table, rows)
+    except ValueError as exc:
+        return fail(str(exc))
+    return ok({"inserted": count})
 
 
 @router.post("/data/sheets")

@@ -1,0 +1,8 @@
+id: ask
+name: 问数
+kind: app
+description: 用一句话查自己新建的表。只查，不改数据。
+version: 0.1.0
+web:
+  route_prefix: /m/ask
+  nav_label: 问数

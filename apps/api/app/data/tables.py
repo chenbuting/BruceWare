@@ -65,6 +65,14 @@ def is_user_sheet(table_name: str) -> bool:
     return table_name.startswith(SHEET_PREFIX) and _safe_name(table_name)
 
 
+def import_block_message(table_name: str) -> str:
+    """系统模块的表只能导出。自己新建的表才可以导入。"""
+
+    if is_user_sheet(table_name):
+        return ""
+    return "这是系统模块的表，只能导出，不能导入。以免把原来的数据结构改乱。"
+
+
 def sheet_table_name(title: str) -> str:
     """把用户起的名字收成表名。已带前缀的不再加第二次。"""
 

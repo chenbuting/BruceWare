@@ -1,5 +1,6 @@
 import type { ComponentType } from "react";
 
+import { AskPage } from "@/pages/AskPage";
 import { DataPage } from "@/pages/DataPage";
 import { DrivePage } from "@/pages/DrivePage";
 import { FilesPage } from "@/pages/FilesPage";
@@ -69,6 +70,13 @@ export const MODULE_PAGES: Record<string, ModulePageEntry> = {
     wide: true,
     fill: true,
     page: DataPage,
+  },
+  ask: {
+    title: "问数",
+    desc: "用一句话查自己新建的表。只查，不改数据。",
+    wide: true,
+    fill: true,
+    page: AskPage,
   },
   drive: {
     title: "网盘",

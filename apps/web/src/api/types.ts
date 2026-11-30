@@ -569,3 +569,19 @@ export type DataRowList = {
   page: number;
   page_size: number;
 };
+
+/** 问数可选的表，只包括自己新建的表。 */
+export type AskSheet = {
+  name: string;
+  label: string;
+  columns: DataColumn[];
+};
+
+/** 一次提问的结果：人话、实际查询和查出来的行。 */
+export type AskResult = {
+  answer: string;
+  sql: string;
+  columns: string[];
+  rows: DataRow[];
+  truncated: boolean;
+};

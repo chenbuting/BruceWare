@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 
 import {
   addDataSheetColumn,
@@ -6,9 +6,11 @@ import {
   createDataSheet,
   deleteDataRow,
   deleteDataSheet,
+  downloadDataTable,
   fetchDataRow,
   fetchDataRows,
   fetchDataTables,
+  importDataTable,
   updateDataRow,
 } from "@/api/client";
 import type { DataColumn, DataRow, DataTableInfo } from "@/api/types";
@@ -152,6 +154,7 @@ export function DataPage() {
   const [page, setPage] = useState(1);
   const [query, setQuery] = useState("");
   const [notice, setNotice] = useState("");
+  const [tip, setTip] = useState("");
   const [busy, setBusy] = useState(false);
   const [form, setForm] = useState<DataRow | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -166,6 +169,7 @@ export function DataPage() {
   const [columnType, setColumnType] = useState<SheetColDraft["type"]>("text");
   const [columnError, setColumnError] = useState("");
   const [dropSheet, setDropSheet] = useState(false);
+  const importRef = useRef<HTMLInputElement>(null);
 
   const current = tables.find((item) => item.name === tableName) || null;
   const groups = useMemo(() => groupTables(tables), [tables]);
@@ -316,6 +320,33 @@ export function DataPage() {
     }
   }
 
+  async function onExport(format: "xlsx" | "sql") {
+    if (!current) return;
+    setNotice("");
+    try {
+      await downloadDataTable(current.name, format);
+    } catch (err) {
+      setNotice((err as Error).message);
+    }
+  }
+
+  async function onImport(file: File) {
+    if (!current) return;
+    setBusy(true);
+    setNotice("");
+    setTip("");
+    try {
+      const result = await importDataTable(current.name, file);
+      setTip(`已追加 ${result.inserted} 行。原来的行还在。`);
+      await reloadRows(current.name, 1, query);
+    } catch (err) {
+      setNotice((err as Error).message);
+    } finally {
+      setBusy(false);
+      if (importRef.current) importRef.current.value = "";
+    }
+  }
+
   async function onDelete() {
     if (!current || !deleteId) return;
     setBusy(true);
@@ -386,6 +417,29 @@ export function DataPage() {
                     查找
                   </button>
                 </form>
+                <button type="button" className="border border-[var(--line)] bg-[var(--paper)] px-3 py-1.5" onClick={() => void onExport("xlsx")}>
+                  导出 Excel
+                </button>
+                <button type="button" className="border border-[var(--line)] bg-[var(--paper)] px-3 py-1.5" onClick={() => void onExport("sql")}>
+                  导出 SQL
+                </button>
+                {current.name.startsWith("sheet_") ? (
+                  <>
+                    <button type="button" className="border border-[var(--line)] bg-[var(--paper)] px-3 py-1.5" onClick={() => importRef.current?.click()}>
+                      导入
+                    </button>
+                    <input
+                      ref={importRef}
+                      type="file"
+                      accept=".xlsx,.csv,.sql"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (file) void onImport(file);
+                      }}
+                    />
+                  </>
+                ) : null}
                 {current.row_lock ? null : (
                   <button type="button" className="border border-[var(--line)] bg-[var(--paper)] px-3 py-1.5" onClick={() => void openCreate()}>
                     添加一行
@@ -415,6 +469,11 @@ export function DataPage() {
             <p className="mb-3 text-[13px] text-[var(--muted)]">
               共 {total} 条。
               {current.row_lock || "删除只去记录，磁盘文件还在。"}
+              {tip ? ` ${tip}` : ""}
+              {" "}
+              {current.name.startsWith("sheet_")
+                ? "导出 Excel 的第一行是字段英文名。导出 SQL 是 INSERT 语句。导入按字段追加，不覆盖原来的行。"
+                : "系统模块的表只能导出，不能导入。"}
             </p>
 
             {rows.length === 0 ? (
