@@ -183,11 +183,16 @@ export function DataPage() {
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <div className="text-[15px] font-medium">{current.label}</div>
-                <div className="mt-1 text-[13px] text-[var(--muted)]">共 {total} 条。删除只去记录，磁盘文件还在。</div>
+                <div className="mt-1 text-[13px] text-[var(--muted)]">
+                  共 {total} 条。
+                  {current.row_lock || "删除只去记录，磁盘文件还在。"}
+                </div>
               </div>
-              <button type="button" className="border border-[var(--line)] bg-[var(--paper)] px-3 py-1.5" onClick={() => void openCreate()}>
-                添加
-              </button>
+              {current.row_lock ? null : (
+                <button type="button" className="border border-[var(--line)] bg-[var(--paper)] px-3 py-1.5" onClick={() => void openCreate()}>
+                  添加
+                </button>
+              )}
             </div>
 
             <form className="mb-4 flex gap-2" onSubmit={onSearch}>
@@ -231,9 +236,11 @@ export function DataPage() {
                             <button type="button" className="mr-3" onClick={() => void openEdit(id)}>
                               编辑
                             </button>
-                            <button type="button" onClick={() => setDeleteId(id)}>
-                              删除
-                            </button>
+                            {current.row_lock ? null : (
+                              <button type="button" onClick={() => setDeleteId(id)}>
+                                删除
+                              </button>
+                            )}
                           </td>
                         </tr>
                       );

@@ -29,6 +29,21 @@ _SKIP_TABLES = {"sqlite_sequence", "alembic_version"}
 # FTS5 虚拟表和它的影子表不在数据页露出，避免误改。
 _SKIP_PREFIXES = ("kb_docs_fts",)
 
+# 这三张表带着原件，或跟着资料走。数据页只让看和改字。
+# 在这里新增或删除，会留下没有文件的行，或让切片、图和资料对不上。
+_ROW_LOCKS = {
+    "kb_documents": "资料请到知识库里删除。那里会一起清掉原件、切片和抽出的图。",
+    "kb_chunks": "切片不要在这里增删。请到知识库里处理整份资料。",
+    "kb_assets": "抽出的图不要在这里增删。请到知识库里处理整份资料。",
+}
+
+
+def row_lock_message(table_name: str) -> str:
+    """数据页禁止新增和删除时，返回给用户看的原因。空字符串表示允许。"""
+
+    return _ROW_LOCKS.get(table_name, "")
+
+
 _TABLE_LABELS = {
     "portal_links": "网站入口",
     "resume_docs": "简历",
@@ -106,6 +121,7 @@ def describe_table(table: Table) -> dict:
         "name": table.name,
         "label": _TABLE_LABELS.get(table.name, table.name),
         "columns": columns,
+        "row_lock": row_lock_message(table.name),
     }
 
 

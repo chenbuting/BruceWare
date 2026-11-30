@@ -555,6 +555,8 @@ export type DataTableInfo = {
   name: string;
   label: string;
   columns: DataColumn[];
+  /** 非空时，这张表只能看和改字，不能在数据页新增或删除 */
+  row_lock?: string;
 };
 
 export type DataRow = Record<string, string | number | boolean | null>;

@@ -20,6 +20,7 @@ from app.data.tables import (
     load_table,
     primary_column,
     row_dict,
+    row_lock_message,
     writable_values,
 )
 from app.db.session import get_db, get_engine
@@ -36,6 +37,15 @@ def _table_or_fail(name: str):
     if table is None:
         return None, fail("没有这张表", 404)
     return table, None
+
+
+def _row_lock_or_none(table):
+    """知识库资料、切片、图不允许在数据页新增或删除。"""
+
+    message = row_lock_message(table.name)
+    if message:
+        return fail(message)
+    return None
 
 
 @router.get("/data/tables")
@@ -88,6 +98,9 @@ def create_row(table_name: str, body: RowIn, db: Session = Depends(get_db)):
     table, err = _table_or_fail(table_name)
     if err is not None:
         return err
+    locked = _row_lock_or_none(table)
+    if locked is not None:
+        return locked
     try:
         values = writable_values(table, body.values, creating=True)
         result = db.execute(insert(table).values(**values))
@@ -139,6 +152,9 @@ def delete_row(table_name: str, row_id: str, db: Session = Depends(get_db)):
     table, err = _table_or_fail(table_name)
     if err is not None:
         return err
+    locked = _row_lock_or_none(table)
+    if locked is not None:
+        return locked
     pk = primary_column(table)
     if pk is None:
         return fail("这张表没有主键，不能删")
