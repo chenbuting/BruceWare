@@ -121,6 +121,41 @@ def test_answer_uses_only_checked_sql():
         _close(folder, engine)
 
 
+def test_sql_prompt_uses_real_status_words():
+    """写查询前能看到状态原词，密码内容不会送出去。"""
+
+    folder = tempfile.TemporaryDirectory()
+    engine = create_engine(f"sqlite:///{(Path(folder.name) / 'ask.db').as_posix()}")
+    name = create_user_sheet(
+        engine,
+        "网站",
+        [{"name": "平台状态", "type": "text"}, {"name": "登录密码", "type": "text"}],
+    )
+    table = load_table(engine, name)
+    db = Session(engine)
+    db.execute(insert(table).values(**{"平台状态": "启用", "登录密码": "不要出现"}))
+    db.execute(insert(table).values(**{"平台状态": "停用", "登录密码": "不要出现"}))
+    db.commit()
+    db.close()
+    seen = {}
+
+    def complete(messages, timeout=90):
+        # 第二次是根据结果写回答，这里只留下写查询时的提示。
+        if "prompt" not in seen:
+            seen["prompt"] = messages[0]["content"]
+            return f'SELECT COUNT(*) FROM "{name}" WHERE "平台状态" = \'启用\''
+        return "有一些网站是启用的。"
+
+    try:
+        result = answer_question(engine, table, "有多少个是正常的", complete)
+        prompt = seen["prompt"]
+        assert "（全部）：启用、停用" in prompt or "（全部）：停用、启用" in prompt
+        assert "不要出现" not in prompt
+        assert "启用" in result["sql"]
+    finally:
+        _close(folder, engine)
+
+
 def test_system_table_does_not_call_ai():
     def complete(messages, timeout=90):
         raise AssertionError("系统表不应该去问 AI")
