@@ -1,0 +1,11 @@
+# 投标人资料字段。存在程序自己的 data 里，不放进某一份标书项目。
+
+fields:
+  - id: company_name
+    label: 公司名称
+  - id: address
+    label: 地址
+  - id: contact
+    label: 联系人
+  - id: phone
+    label: 电话

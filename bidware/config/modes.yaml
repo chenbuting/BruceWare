@@ -1,0 +1,50 @@
+# 一份标书写哪一种。items 是这种写法默认要解析的项，optional 是可以勾上的项。
+
+modes:
+  - id: response-file
+    label: 完整投标文件
+    items:
+      - bid_sections
+      - response_files
+      - qualification
+      - business
+      - technical
+      - bid_timeline
+    optional:
+      - project_overview
+      - project_info
+      - buyer
+      - agency
+      - procurement
+      - delivery
+      - deposit
+      - compliance
+      - rejection
+
+  - id: standalone-technical
+    label: 技术标单独成册
+    items:
+      - bid_sections
+      - technical
+      - delivery
+      - response_files
+    optional:
+      - project_overview
+      - procurement
+      - qualification
+      - rejection
+
+  - id: standalone-business
+    label: 商务标单独成册
+    items:
+      - bid_sections
+      - response_files
+      - qualification
+      - business
+      - bid_timeline
+      - deposit
+    optional:
+      - buyer
+      - agency
+      - compliance
+      - rejection

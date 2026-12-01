@@ -1,0 +1,10 @@
+id: delivery
+label: 交货和服务
+description: 工期、地点、验收、质保和售后。
+output: markdown
+prompt: |
+  任务：提取工期或交付期限、交付地点、验收、质保、售后、培训、要交的文档。
+  按条列出。没有的写「{{missing}}」。不要编造天数。只输出整理结果。
+
+  招标文件：
+  {{text}}

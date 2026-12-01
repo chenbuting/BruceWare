@@ -1,0 +1,312 @@
+"""标书项目、投标人资料和解析结果都落在 data 目录。"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timezone
+from typing import Any
+
+from app.catalog import bidder_fields, flow_steps, mode_by_id, step_by_id, writing_options
+from app.config import app_config, data_path, load_json, save_json
+
+
+def now_text() -> str:
+    return datetime.now(timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M")
+
+
+def _projects_dir():
+    path = data_path("projects_dir")
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _project_dir(project_id: str):
+    return _projects_dir() / project_id
+
+
+def _project_file(project_id: str):
+    return _project_dir(project_id) / "project.json"
+
+
+def empty_parse() -> dict[str, Any]:
+    return {"status": "idle", "message": "", "current": "", "item_ids": []}
+
+
+def list_projects() -> list[dict[str, Any]]:
+    items = []
+    root = _projects_dir()
+    if not root.is_dir():
+        return items
+    for child in root.iterdir():
+        if not child.is_dir():
+            continue
+        data = load_json(child / "project.json")
+        if data.get("id"):
+            items.append(public_project(data))
+    items.sort(key=lambda item: str(item.get("updated_at") or ""), reverse=True)
+    return items
+
+
+def get_project(project_id: str) -> dict[str, Any]:
+    data = load_json(_project_file(project_id))
+    if not data.get("id"):
+        raise KeyError("没有这份标书")
+    return data
+
+
+def public_project(data: dict[str, Any]) -> dict[str, Any]:
+    """列表和页面用的项目，不含大段正文。"""
+
+    parse = data.get("parse") if isinstance(data.get("parse"), dict) else empty_parse()
+    return {
+        "id": data.get("id"),
+        "name": data.get("name") or "",
+        "mode": data.get("mode") or "",
+        "section_name": data.get("section_name") or "",
+        "sections": data.get("sections") or [],
+        "anonymous": bool(data.get("anonymous")),
+        "step": str(data.get("step") or _default_step()),
+        "missing_mode": str(data.get("missing_mode") or _default_missing()),
+        "word_min": _as_int(data.get("word_min")),
+        "word_max": _as_int(data.get("word_max")),
+        "created_at": data.get("created_at") or "",
+        "updated_at": data.get("updated_at") or "",
+        "files": data.get("files") or [],
+        "parse": {
+            "status": parse.get("status") or "idle",
+            "message": parse.get("message") or "",
+            "current": parse.get("current") or "",
+            "item_ids": parse.get("item_ids") or [],
+        },
+    }
+
+
+def save_project(data: dict[str, Any]) -> dict[str, Any]:
+    data["updated_at"] = now_text()
+    save_json(_project_file(str(data["id"])), data)
+    return data
+
+
+def create_project(name: str, mode_id: str) -> dict[str, Any]:
+    title = name.strip()
+    if not title:
+        raise ValueError("请填写标书名称")
+    if mode_by_id(mode_id) is None:
+        raise ValueError("请选择写法")
+    project_id = uuid.uuid4().hex[:12]
+    data = {
+        "id": project_id,
+        "name": title,
+        "mode": mode_id,
+        "section_name": "",
+        "sections": [],
+        "anonymous": False,
+        "step": _default_step(),
+        "missing_mode": _default_missing(),
+        "word_min": 0,
+        "word_max": 0,
+        "created_at": now_text(),
+        "updated_at": now_text(),
+        "files": [],
+        "parse": empty_parse(),
+    }
+    _project_dir(project_id).mkdir(parents=True, exist_ok=True)
+    save_project(data)
+    return data
+
+
+def update_project(project_id: str, incoming: dict[str, Any]) -> dict[str, Any]:
+    data = get_project(project_id)
+    if "name" in incoming:
+        title = str(incoming.get("name") or "").strip()
+        if not title:
+            raise ValueError("请填写标书名称")
+        data["name"] = title
+    if "mode" in incoming:
+        mode_id = str(incoming.get("mode") or "")
+        if mode_by_id(mode_id) is None:
+            raise ValueError("请选择写法")
+        data["mode"] = mode_id
+    if "section_name" in incoming:
+        data["section_name"] = str(incoming.get("section_name") or "").strip()
+    if "anonymous" in incoming:
+        data["anonymous"] = bool(incoming.get("anonymous"))
+    if "step" in incoming:
+        step_id = str(incoming.get("step") or "")
+        if step_by_id(step_id) is None:
+            raise ValueError("没有这一步")
+        data["step"] = step_id
+    if "missing_mode" in incoming:
+        mode_id = str(incoming.get("missing_mode") or "")
+        known = {item["id"] for item in writing_options()["missing_modes"]}
+        if mode_id not in known:
+            raise ValueError("请选择缺资料时怎么写")
+        data["missing_mode"] = mode_id
+    if "word_min" in incoming:
+        data["word_min"] = _positive_int(incoming.get("word_min"), "最少字数")
+    if "word_max" in incoming:
+        data["word_max"] = _positive_int(incoming.get("word_max"), "最多字数")
+    save_project(data)
+    return data
+
+
+def delete_project(project_id: str) -> None:
+    folder = _project_dir(project_id)
+    if not folder.is_dir():
+        raise KeyError("没有这份标书")
+    for path in sorted(folder.rglob("*"), reverse=True):
+        if path.is_file():
+            path.unlink()
+        elif path.is_dir():
+            path.rmdir()
+    folder.rmdir()
+
+
+def add_file(project_id: str, file_name: str, raw: bytes, text: str) -> dict[str, Any]:
+    data = get_project(project_id)
+    file_id = uuid.uuid4().hex[:12]
+    suffix = "." + file_name.rsplit(".", 1)[-1].lower() if "." in file_name else ""
+    folder = _project_dir(project_id)
+    (folder / "files").mkdir(parents=True, exist_ok=True)
+    (folder / "text").mkdir(parents=True, exist_ok=True)
+    (folder / "files" / f"{file_id}{suffix}").write_bytes(raw)
+    (folder / "text" / f"{file_id}.txt").write_text(text, encoding="utf-8")
+    record = {"id": file_id, "name": file_name, "suffix": suffix, "chars": len(text.strip())}
+    files = list(data.get("files") or [])
+    files.append(record)
+    data["files"] = files
+    save_project(data)
+    return record
+
+
+def delete_file(project_id: str, file_id: str) -> None:
+    data = get_project(project_id)
+    files = [item for item in data.get("files") or [] if item.get("id") != file_id]
+    if len(files) == len(data.get("files") or []):
+        raise KeyError("没有这个文件")
+    data["files"] = files
+    folder = _project_dir(project_id)
+    for path in (folder / "files").glob(f"{file_id}.*"):
+        path.unlink(missing_ok=True)
+    text_path = folder / "text" / f"{file_id}.txt"
+    text_path.unlink(missing_ok=True)
+    save_project(data)
+
+
+def project_text(project_id: str) -> str:
+    """把已抽出的正文拼在一起，供解析使用。"""
+
+    data = get_project(project_id)
+    parts: list[str] = []
+    folder = _project_dir(project_id) / "text"
+    for item in data.get("files") or []:
+        path = folder / f"{item.get('id')}.txt"
+        if not path.is_file():
+            continue
+        body = path.read_text(encoding="utf-8").strip()
+        if not body:
+            continue
+        parts.append(f"【{item.get('name') or '文件'}】\n{body}")
+    return "\n\n".join(parts)
+
+
+def save_result(project_id: str, item_id: str, result: dict[str, Any]) -> None:
+    folder = _project_dir(project_id) / "parse"
+    folder.mkdir(parents=True, exist_ok=True)
+    result["updated_at"] = now_text()
+    save_json(folder / f"{item_id}.json", result)
+
+
+def list_results(project_id: str) -> list[dict[str, Any]]:
+    get_project(project_id)
+    folder = _project_dir(project_id) / "parse"
+    if not folder.is_dir():
+        return []
+    items = []
+    for path in sorted(folder.glob("*.json")):
+        data = load_json(path)
+        if data.get("id"):
+            items.append(data)
+    return items
+
+
+def mark_interrupted() -> None:
+    """程序重新打开时，上次没跑完的解析标成中断。"""
+
+    from app.config import phrase
+
+    root = _projects_dir()
+    if not root.is_dir():
+        return
+    for child in root.iterdir():
+        path = child / "project.json"
+        data = load_json(path)
+        parse = data.get("parse") if isinstance(data.get("parse"), dict) else None
+        if not data.get("id") or not parse or parse.get("status") != "running":
+            continue
+        parse["status"] = "error"
+        parse["message"] = phrase("interrupted")
+        parse["current"] = ""
+        data["parse"] = parse
+        save_project(data)
+
+
+def load_bidder() -> dict[str, str]:
+    stored = load_json(data_path("bidder_file"))
+    values = stored.get("values") if isinstance(stored.get("values"), dict) else {}
+    result = {}
+    for field in bidder_fields():
+        result[field["id"]] = str(values.get(field["id"]) or "")
+    return result
+
+
+def save_bidder(incoming: dict[str, Any]) -> dict[str, str]:
+    values = {}
+    raw = incoming.get("values") if isinstance(incoming.get("values"), dict) else incoming
+    for field in bidder_fields():
+        values[field["id"]] = str(raw.get(field["id"]) or "").strip()
+    save_json(data_path("bidder_file"), {"values": values})
+    return values
+
+
+def read_file_text(project_id: str, file_id: str) -> dict[str, str]:
+    """读出已经抽好的正文，给选择标书这一步预览。"""
+
+    data = get_project(project_id)
+    found = next((item for item in data.get("files") or [] if item.get("id") == file_id), None)
+    if found is None:
+        raise KeyError("没有这个文件")
+    path = _project_dir(project_id) / "text" / f"{file_id}.txt"
+    text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    return {"id": file_id, "name": str(found.get("name") or ""), "text": text}
+
+
+def _default_step() -> str:
+    steps = flow_steps()
+    return str(steps[0]["id"]) if steps else ""
+
+
+def _default_missing() -> str:
+    modes_found = writing_options()["missing_modes"]
+    return str(modes_found[0]["id"]) if modes_found else ""
+
+
+def _as_int(value: Any) -> int:
+    try:
+        return max(0, int(value or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _positive_int(value: Any, label: str) -> int:
+    try:
+        number = int(value or 0)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{label}要填整数") from exc
+    if number < 0:
+        raise ValueError(f"{label}不能小于 0")
+    return number
+
+
+def upload_limit_bytes() -> int:
+    return int(app_config().get("max_upload_mb") or 0) * 1024 * 1024

@@ -1,0 +1,11 @@
+id: rejection
+label: 废标条款
+description: 哪些情况会无效投标或废标。
+output: markdown
+prompt: |
+  任务：提取无效投标、废标、否决投标的条款。
+  按条列出，尽量带原文位置。不要把普通评分扣分写成废标。
+  找不到就写「{{missing}}」。只输出整理结果。
+
+  招标文件：
+  {{text}}

@@ -1,0 +1,643 @@
+/* BidWare 页面。步骤、写法和缺资料的选项都从接口来。 */
+
+const state = {
+  meta: null,
+  projects: [],
+  currentId: "",
+  detail: null,
+  settings: null,
+  bidder: null,
+  panel: "flow",
+  preview: null,
+  message: "",
+  error: "",
+  timer: 0,
+};
+
+function el(tag, attrs, children) {
+  const node = document.createElement(tag);
+  Object.entries(attrs || {}).forEach(([key, value]) => {
+    if (key === "class") node.className = value;
+    else if (key.startsWith("on") && typeof value === "function") node.addEventListener(key.slice(2), value);
+    else if (value !== false && value != null) node.setAttribute(key, String(value));
+  });
+  (children || []).forEach((child) => {
+    node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  });
+  return node;
+}
+
+async function api(path, options) {
+  const res = await fetch(path, options);
+  const body = await res.json();
+  if (!res.ok || !body.ok) throw new Error(body.message || "请求失败");
+  return body.data;
+}
+
+function steps() {
+  return state.meta?.steps || [];
+}
+
+function project() {
+  return state.detail?.project || null;
+}
+
+function modeOf(id) {
+  return (state.meta?.modes || []).find((item) => item.id === id);
+}
+
+function itemOf(id) {
+  return (state.meta?.items || []).find((item) => item.id === id);
+}
+
+function stepIndex(id) {
+  return steps().findIndex((item) => item.id === id);
+}
+
+async function loadBase() {
+  state.meta = await api("/api/meta");
+  const listed = await api("/api/projects");
+  state.projects = listed.items || [];
+  state.settings = await api("/api/settings/model");
+  state.bidder = await api("/api/bidder");
+  if (!state.currentId && state.projects[0]) state.currentId = state.projects[0].id;
+}
+
+async function loadDetail() {
+  if (!state.currentId) {
+    state.detail = null;
+    state.preview = null;
+    return;
+  }
+  state.detail = await api(`/api/projects/${state.currentId}`);
+  const status = project()?.parse?.status;
+  if (status === "running" && !state.timer) {
+    state.timer = window.setTimeout(refreshDetail, 2000);
+  }
+  const files = project()?.files || [];
+  const stillThere = files.some((item) => item.id === state.preview?.id);
+  if (!stillThere && files[0]) await loadPreview(files[0].id);
+  if (!files.length) state.preview = null;
+}
+
+async function refreshDetail() {
+  state.timer = 0;
+  try {
+    await loadDetail();
+    render();
+  } catch (err) {
+    state.error = err.message;
+    render();
+  }
+}
+
+async function loadPreview(fileId) {
+  const current = project();
+  if (!current) return;
+  state.preview = await api(`/api/projects/${current.id}/files/${fileId}/text`);
+}
+
+let saveChain = Promise.resolve();
+
+async function saveProject(payload) {
+  const run = saveChain.then(async () => {
+    const current = project();
+    if (!current) return null;
+    const saved = await api(`/api/projects/${current.id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    state.detail.project = saved;
+    state.projects = state.projects.map((item) => (item.id === saved.id ? { ...item, ...saved } : item));
+    return saved;
+  });
+  saveChain = run.catch(() => null);
+  return run;
+}
+
+function field(label, node) {
+  return el("label", { class: "col" }, [el("span", { class: "muted" }, [label]), node]);
+}
+
+function renderNew() {
+  const box = document.getElementById("new-box");
+  const name = el("input", { type: "text", placeholder: "标书名称" });
+  const firstMode = state.meta?.modes?.[0]?.id || "";
+  box.replaceChildren(
+    name,
+    el("button", {
+      class: "btn primary",
+      type: "button",
+      onclick: async () => {
+        state.error = "";
+        try {
+          const created = await api("/api/projects", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name: name.value, mode: firstMode }),
+          });
+          state.currentId = created.id;
+          state.panel = "flow";
+          state.preview = null;
+          await loadBase();
+          await loadDetail();
+          render();
+        } catch (err) {
+          state.error = err.message;
+          render();
+        }
+      },
+    }, ["新建标书"]),
+  );
+}
+
+function renderList() {
+  const list = document.getElementById("project-list");
+  list.replaceChildren();
+  if (!state.projects.length) {
+    list.append(el("p", { class: "muted" }, ["还没有标书"]));
+    return;
+  }
+  state.projects.forEach((item) => {
+    const step = steps().find((one) => one.id === item.step);
+    list.append(el("button", {
+      class: state.currentId === item.id ? "project active" : "project",
+      type: "button",
+      onclick: async () => {
+        state.currentId = item.id;
+        state.panel = "flow";
+        state.preview = null;
+        state.error = "";
+        state.message = "";
+        await loadDetail();
+        render();
+      },
+    }, [item.name, el("div", { class: "muted" }, [step?.label || ""])]));
+  });
+}
+
+function renderSettingsPanel(main) {
+  const form = state.settings || {};
+  const baseUrl = el("input", { type: "text", value: form.base_url || "" });
+  const model = el("input", { type: "text", value: form.model || "" });
+  const apiKey = el("input", { type: "password", placeholder: form.has_key ? "已保存，留空则不改" : "密钥" });
+  const timeout = el("input", { type: "number", value: form.timeout_seconds || 120 });
+  const temperature = el("input", { type: "number", step: "0.1", value: form.temperature ?? 0.2 });
+  main.append(el("div", { class: "card col" }, [
+    el("strong", {}, ["模型"]),
+    el("p", { class: "muted" }, ["密钥只存在本程序的 data 里，不会放进某一份标书。"]),
+    field("接口地址", baseUrl),
+    field("模型名", model),
+    field("密钥", apiKey),
+    field("超时（秒）", timeout),
+    field("温度", temperature),
+    el("div", { class: "row" }, [
+      el("button", {
+        class: "btn primary",
+        type: "button",
+        onclick: () => saveModel(baseUrl, model, apiKey, timeout, temperature),
+      }, ["保存"]),
+      el("button", { class: "btn", type: "button", onclick: testModel }, ["测试"]),
+    ]),
+  ]));
+}
+
+async function saveModel(baseUrl, model, apiKey, timeout, temperature) {
+  state.error = "";
+  try {
+    state.settings = await api("/api/settings/model", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        base_url: baseUrl.value,
+        model: model.value,
+        api_key: apiKey.value,
+        timeout_seconds: Number(timeout.value),
+        temperature: Number(temperature.value),
+      }),
+    });
+    state.message = "模型已保存";
+  } catch (err) {
+    state.error = err.message;
+  }
+  render();
+}
+
+async function testModel() {
+  state.error = "";
+  state.message = "正在测试模型…";
+  render();
+  try {
+    const data = await api("/api/settings/model/test", { method: "POST" });
+    state.message = data.reply ? `模型可用：${data.reply}` : "模型可用";
+  } catch (err) {
+    state.message = "";
+    state.error = err.message;
+  }
+  render();
+}
+
+function renderBidder(main) {
+  const values = state.bidder?.values || {};
+  const inputs = {};
+  const fields = (state.bidder?.fields || []).map((item) => {
+    const input = el("input", { type: "text", value: values[item.id] || "" });
+    inputs[item.id] = input;
+    return field(item.label, input);
+  });
+  main.append(el("div", { class: "card col" }, [
+    el("strong", {}, ["投标人"]),
+    el("p", { class: "muted" }, ["这是你自己的公司资料，多个标书共用，不写进项目文件夹。"]),
+    ...fields,
+    el("button", {
+      class: "btn primary",
+      type: "button",
+      onclick: async () => {
+        const payload = {};
+        Object.entries(inputs).forEach(([key, input]) => {
+          payload[key] = input.value;
+        });
+        try {
+          state.bidder = await api("/api/bidder", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ values: payload }),
+          });
+          state.message = "投标人资料已保存";
+          state.error = "";
+        } catch (err) {
+          state.error = err.message;
+        }
+        render();
+      },
+    }, ["保存"]),
+  ]));
+}
+
+function renderFiles(main, current) {
+  const fileInput = el("input", {
+    type: "file",
+    multiple: true,
+    accept: (state.meta?.suffixes || []).join(","),
+  });
+  const fileButtons = (current.files || []).map((file) => el("button", {
+    class: state.preview?.id === file.id ? "btn file-btn active" : "btn file-btn",
+    type: "button",
+    onclick: async () => {
+      try {
+        await loadPreview(file.id);
+        state.error = "";
+      } catch (err) {
+        state.error = err.message;
+      }
+      render();
+    },
+  }, [`${file.name}（${file.chars} 字）`]));
+  const removeId = state.preview?.id;
+  main.append(el("div", { class: "card col" }, [
+    el("p", { class: "muted" }, ["上传招标文件。右边是抽出的正文，确认能看清再下一步。"]),
+    el("div", { class: "row" }, [
+      fileInput,
+      el("button", { class: "btn", type: "button", onclick: () => uploadFiles(current.id, fileInput) }, ["上传"]),
+      removeId ? el("button", { class: "btn", type: "button", onclick: () => removeFile(current.id, removeId) }, ["移除当前文件"]) : el("span"),
+    ]),
+  ]));
+  main.append(el("div", { class: "split" }, [
+    el("div", { class: "col" }, fileButtons.length ? fileButtons : [el("p", { class: "muted" }, ["还没有文件"])]),
+    el("pre", { class: "preview" }, [state.preview?.text || "上传后在这里看正文。"]),
+  ]));
+}
+
+function renderFlowSettings(main, current) {
+  const mode = el("select");
+  (state.meta?.modes || []).forEach((item) => {
+    const option = el("option", { value: item.id }, [item.label]);
+    if (item.id === current.mode) option.selected = true;
+    mode.append(option);
+  });
+  const missing = el("select");
+  (state.meta?.writing?.missing_modes || []).forEach((item) => {
+    const option = el("option", { value: item.id }, [item.label]);
+    if (item.id === current.missing_mode) option.selected = true;
+    missing.append(option);
+  });
+  const missingText = el("p", { class: "muted" }, [
+    (state.meta?.writing?.missing_modes || []).find((item) => item.id === (missing.value || current.missing_mode))?.description || "",
+  ]);
+  missing.addEventListener("change", () => {
+    const found = (state.meta?.writing?.missing_modes || []).find((item) => item.id === missing.value);
+    missingText.textContent = found?.description || "";
+  });
+  const wordMin = el("input", { type: "number", value: current.word_min || 0 });
+  const wordMax = el("input", { type: "number", value: current.word_max || 0 });
+  const anonymous = el("input", { type: "checkbox" });
+  anonymous.checked = !!current.anonymous;
+  main.append(el("div", { class: "card col" }, [
+    el("p", { class: "muted" }, [state.meta?.writing?.later_note || ""]),
+    field("写法", mode),
+    field("缺资料时怎么写", missing),
+    missingText,
+    field("全文最少字数，0 表示先不限制", wordMin),
+    field("全文最多字数，0 表示先不限制", wordMax),
+    el("label", { class: "line" }, [anonymous, "暗标：技术标不写公司名（写正文时再用）"]),
+    el("button", {
+      class: "btn primary",
+      type: "button",
+      onclick: () => saveFlowSettings(current, mode, missing, wordMin, wordMax, anonymous, false),
+    }, ["保存"]),
+  ]));
+  main._flowSettings = { mode, missing, wordMin, wordMax, anonymous };
+}
+
+async function saveFlowSettings(current, mode, missing, wordMin, wordMax, anonymous, quiet) {
+  await saveProject({
+    mode: mode.value,
+    missing_mode: missing.value,
+    word_min: Number(wordMin.value || 0),
+    word_max: Number(wordMax.value || 0),
+    anonymous: anonymous.checked,
+  });
+  if (!quiet) {
+    state.message = "生成设置已保存";
+    state.error = "";
+    await loadBase();
+    render();
+  }
+}
+
+function orderedResults(current) {
+  const mode = modeOf(current.mode);
+  const order = [...(mode?.items || []), ...(mode?.optional || [])];
+  const results = state.detail?.results || [];
+  return order
+    .map((id) => results.find((item) => item.id === id))
+    .filter(Boolean);
+}
+
+function renderParse(main, current) {
+  const parseState = current.parse || {};
+  const running = parseState.status === "running";
+  const currentLabel = itemOf(parseState.current)?.label || "";
+  main.append(el("div", { class: "card col" }, [
+    el("p", { class: "muted" }, ["按当前写法自动解析，不用勾选。结果出来后再下一步。"]),
+    el("button", {
+      class: "btn primary",
+      type: "button",
+      disabled: running,
+      onclick: () => runParse(current.id),
+    }, [running ? "正在解析…" : "开始解析"]),
+    running && currentLabel ? el("p", { class: "muted" }, [`正在处理：${currentLabel}`]) : el("span"),
+    parseState.message ? el("p", { class: "err" }, [parseState.message]) : el("span"),
+  ]));
+  if ((current.sections || []).length) {
+    const section = el("select");
+    section.append(el("option", { value: "" }, ["还没确定标段"]));
+    current.sections.forEach((name) => {
+      const option = el("option", { value: name }, [name]);
+      if (name === current.section_name) option.selected = true;
+      section.append(option);
+    });
+    main.append(el("div", { class: "card" }, [
+      field("这份标书写哪个标段", section),
+      el("button", {
+        class: "btn",
+        type: "button",
+        onclick: async () => {
+          try {
+            await saveProject({ section_name: section.value });
+            state.message = "标段已保存";
+            state.error = "";
+          } catch (err) {
+            state.error = err.message;
+          }
+          render();
+        },
+      }, ["保存标段"]),
+    ]));
+  }
+  orderedResults(current).forEach((result) => {
+    const failed = result.status === "error";
+    main.append(el("div", { class: "card" }, [
+      el("strong", {}, [result.label || itemOf(result.id)?.label || result.id]),
+      failed ? el("p", { class: "err" }, [result.error || "这项没解析成"]) : el("pre", {}, [result.content || ""]),
+    ]));
+  });
+}
+
+function renderPending(main, step) {
+  main.append(el("div", { class: "card" }, [
+    el("p", { class: "muted" }, [step.pending || "这一步还没做。"]),
+  ]));
+}
+
+function nextBlockReason(current, step) {
+  if (!step?.ready) return "这一步还没做";
+  if (step.view === "files" && !(current.files || []).some((file) => file.chars > 0)) {
+    return "上传完能看清正文的招标文件，才能下一步";
+  }
+  if (step.view === "parse" && current.parse?.status === "running") return "解析还在进行";
+  if (step.view === "parse" && current.parse?.status !== "done") return "解析完成后才能下一步";
+  return "";
+}
+
+async function goStep(current, stepId) {
+  state.error = "";
+  state.message = "";
+  const step = steps().find((item) => item.id === current.step) || steps()[0];
+  if (step?.view === "settings" && document.querySelector("[data-settings='1']")) {
+    const box = document.querySelector("[data-settings='1']");
+    try {
+      await saveFlowSettings(
+        current,
+        box.querySelector("[data-field='mode']"),
+        box.querySelector("[data-field='missing']"),
+        box.querySelector("[data-field='min']"),
+        box.querySelector("[data-field='max']"),
+        box.querySelector("[data-field='anonymous']"),
+        true,
+      );
+    } catch (err) {
+      state.error = err.message;
+      render();
+      return;
+    }
+  }
+  try {
+    await saveProject({ step: stepId });
+    await loadBase();
+  } catch (err) {
+    state.error = err.message;
+  }
+  render();
+}
+
+function renderFlow(main) {
+  const current = project();
+  if (!current) {
+    main.append(el("p", { class: "muted" }, ["先在左边新建一份标书。"]));
+    return;
+  }
+  const currentStep = steps().find((item) => item.id === current.step) || steps()[0];
+  const index = Math.max(0, stepIndex(currentStep?.id));
+  main.append(el("div", { class: "steps" }, steps().map((item, itemIndex) => el("button", {
+    class: item.id === currentStep?.id ? "step active" : itemIndex < index ? "step done" : "step",
+    type: "button",
+    onclick: () => goStep(current, item.id),
+  }, [`${itemIndex + 1}. ${item.label}`]))));
+
+  if (currentStep?.view === "files") renderFiles(main, current);
+  else if (currentStep?.view === "settings") renderFlowSettings(main, current);
+  else if (currentStep?.view === "parse") renderParse(main, current);
+  else renderPending(main, currentStep);
+
+  const reason = nextBlockReason(current, currentStep);
+  const prev = steps()[index - 1];
+  const next = steps()[index + 1];
+  main.append(el("div", { class: "footer" }, [
+    el("button", {
+      class: "btn",
+      type: "button",
+      disabled: !prev,
+      onclick: () => prev && goStep(current, prev.id),
+    }, ["上一步"]),
+    el("span", { class: "muted" }, [reason]),
+    el("button", {
+      class: "btn primary",
+      type: "button",
+      disabled: !next || !!reason,
+      onclick: () => next && !reason && goStep(current, next.id),
+    }, ["下一步"]),
+  ]));
+}
+
+async function uploadFiles(id, input) {
+  const files = [...(input.files || [])];
+  if (!files.length) {
+    state.error = "请先选择文件";
+    render();
+    return;
+  }
+  state.error = "";
+  try {
+    let lastId = "";
+    for (const file of files) {
+      const form = new FormData();
+      form.append("file", file);
+      const saved = await api(`/api/projects/${id}/files`, { method: "POST", body: form });
+      lastId = saved.id;
+    }
+    state.message = "文件已上传";
+    await loadDetail();
+    if (lastId) await loadPreview(lastId);
+  } catch (err) {
+    state.error = err.message;
+  }
+  render();
+}
+
+async function removeFile(projectId, fileId) {
+  try {
+    await api(`/api/projects/${projectId}/files/${fileId}`, { method: "DELETE" });
+    if (state.preview?.id === fileId) state.preview = null;
+    await loadDetail();
+  } catch (err) {
+    state.error = err.message;
+  }
+  render();
+}
+
+async function runParse(id) {
+  state.error = "";
+  state.message = "开始解析。请不要关掉这个程序。";
+  render();
+  try {
+    await api(`/api/projects/${id}/parse`, { method: "POST" });
+    await loadDetail();
+  } catch (err) {
+    state.message = "";
+    state.error = err.message;
+  }
+  render();
+}
+
+async function removeProject(id) {
+  if (!window.confirm("确定删除这份标书？招标文件和解析结果会一起删掉。")) return;
+  try {
+    await api(`/api/projects/${id}`, { method: "DELETE" });
+    if (state.currentId === id) {
+      state.currentId = "";
+      state.preview = null;
+    }
+    state.message = "已删除";
+    await loadBase();
+    await loadDetail();
+  } catch (err) {
+    state.error = err.message;
+  }
+  render();
+}
+
+function render() {
+  renderNew();
+  renderList();
+  const main = document.getElementById("main");
+  const current = project();
+  main.replaceChildren();
+  main.append(el("div", { class: "top" }, [
+    el("div", {}, [
+      el("h1", {}, [current?.name || "标书"]),
+      el("p", { class: "muted" }, ["在「模块」里关闭 BidWare，这个程序才会停。"]),
+    ]),
+    el("div", { class: "row" }, [
+      current ? el("button", { class: "btn", type: "button", onclick: () => removeProject(current.id) }, ["删除这份标书"]) : el("span"),
+    ]),
+  ]));
+  if (state.error) main.append(el("p", { class: "err" }, [state.error]));
+  if (state.message) main.append(el("p", { class: "ok" }, [state.message]));
+  if (state.panel === "model") renderSettingsPanel(main);
+  else if (state.panel === "bidder") renderBidder(main);
+  else renderFlow(main);
+  const settingsBox = main.querySelector(".card.col");
+  if (state.panel === "flow" && steps().find((item) => item.id === project()?.step)?.view === "settings" && settingsBox) {
+    settingsBox.dataset.settings = "1";
+    const selects = settingsBox.querySelectorAll("select");
+    const numbers = settingsBox.querySelectorAll("input[type='number']");
+    const box = settingsBox.querySelector("input[type='checkbox']");
+    if (selects[0]) selects[0].dataset.field = "mode";
+    if (selects[1]) selects[1].dataset.field = "missing";
+    if (numbers[0]) numbers[0].dataset.field = "min";
+    if (numbers[1]) numbers[1].dataset.field = "max";
+    if (box) box.dataset.field = "anonymous";
+  }
+}
+
+function bindSideLinks() {
+  document.getElementById("open-model").onclick = async () => {
+    state.panel = "model";
+    try {
+      state.settings = await api("/api/settings/model");
+    } catch (err) {
+      state.error = err.message;
+    }
+    render();
+  };
+  document.getElementById("open-bidder").onclick = () => {
+    state.panel = "bidder";
+    render();
+  };
+  document.getElementById("open-flow").onclick = () => {
+    state.panel = "flow";
+    render();
+  };
+}
+
+loadBase()
+  .then(loadDetail)
+  .then(() => {
+    bindSideLinks();
+    render();
+  })
+  .catch((err) => {
+    document.getElementById("main").replaceChildren(el("p", { class: "err" }, [err.message]));
+  });

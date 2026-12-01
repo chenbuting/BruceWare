@@ -1,0 +1,10 @@
+id: compliance
+label: 符合性检查
+description: 文件完整性、有效性和偏差怎么处理。
+output: markdown
+prompt: |
+  任务：提取符合性审查要求，例如文件齐全、签字盖章、实质性偏离怎么处理。
+  按条列出。找不到就写「{{missing}}」。只输出整理结果。
+
+  招标文件：
+  {{text}}

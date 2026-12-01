@@ -1,0 +1,14 @@
+# 生成设置里「缺了怎么写」。具体用词仍走 phrases.yaml。
+
+later_note: 旧方案、知识库、配图和导出版式还没接上。这里先记住写法、字数，以及缺资料时怎么写。
+
+missing_modes:
+  - id: strict
+    label: 按资料写
+    description: 原文没有的不编，用概括说法。
+  - id: placeholder
+    label: 留待填写
+    description: 缺的地方留成待填写，由你补充。
+  - id: draft
+    label: 先写上再核对
+    description: 可以先补上具体内容，生成后必须人工核对。

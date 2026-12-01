@@ -18,6 +18,9 @@ venv/
 
 # 本地数据（含导入的简历内容；只忽略仓库根目录，别挡住模块里的 data）
 /data/
+
+# BidWare 本机配置、运行记录和标书项目（密钥与招标文件不进仓库）
+/bidware/data/
 *.db
 *.sqlite3
 *.docx

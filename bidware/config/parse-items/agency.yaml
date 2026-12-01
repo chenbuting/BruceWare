@@ -1,0 +1,11 @@
+id: agency
+label: 代理机构
+description: 招标代理的联系方式。
+output: json
+prompt: |
+  任务：提取招标代理机构信息。只输出 JSON。原文没有就填「{{missing}}」。
+  {"company_name":"名称","address":"地址","contact":"联系人","phone":"电话","email":"邮箱"}
+  没有代理机构就在 company_name 填「{{missing}}」。
+
+  招标文件：
+  {{text}}

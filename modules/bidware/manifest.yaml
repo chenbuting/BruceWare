@@ -1,0 +1,13 @@
+id: bidware
+name: BidWare
+kind: app
+description: 按招标文件写整套标书。打开页面才会启动，在模块里关闭会停掉。
+version: 0.1.0
+web:
+  route_prefix: /m/bidware
+  nav_label: BidWare
+runtime:
+  home: bidware
+  entry: run.py
+  config: config/app.yaml
+  env_file: .env

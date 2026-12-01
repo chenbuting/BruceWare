@@ -1,0 +1,10 @@
+id: project_info
+label: 项目信息
+description: 项目名称、编号、类型、预算和地址。
+output: json
+prompt: |
+  任务：提取项目基本信息。只输出 JSON。原文没有就填「{{missing}}」。
+  {"project_name":"项目名称","project_number":"项目编号","project_type":"项目类型","budget":"预算或限价","address":"项目地址"}
+
+  招标文件：
+  {{text}}

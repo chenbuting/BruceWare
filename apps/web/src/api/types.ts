@@ -577,6 +577,13 @@ export type AskSheet = {
   columns: DataColumn[];
 };
 
+/** BidWare 是否已由工作台拉起。地址来自它自己的配置。 */
+export type BidWareStatus = {
+  running: boolean;
+  url: string;
+  message: string;
+};
+
 /** 一次提问的结果：人话、实际查询和查出来的行。 */
 export type AskResult = {
   answer: string;

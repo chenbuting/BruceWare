@@ -1,0 +1,10 @@
+id: buyer
+label: 甲方
+description: 招标人名称和联系方式。
+output: json
+prompt: |
+  任务：提取招标人（甲方）信息。只输出 JSON。原文没有就填「{{missing}}」。
+  {"company_name":"名称","address":"地址","contact":"联系人","phone":"电话"}
+
+  招标文件：
+  {{text}}

@@ -1,0 +1,41 @@
+# BidWare 运行配置。改地址、端口、字数上限只改这里，或用 .env 覆盖地址和端口。
+
+bind_host: 127.0.0.1
+public_host: 127.0.0.1
+public_scheme: http
+port: 8120
+env_host: BIDWARE_HOST
+env_port: BIDWARE_PORT
+start_timeout_seconds: 25
+
+routes:
+  health: /health
+  model: /api/settings/model
+
+# 上传和送进模型的正文长度
+max_upload_mb: 40
+max_pdf_pages: 80
+max_text_chars: 120000
+prompt_chars: 24000
+
+# 解析结果里，哪一项的列表写回项目（标段）
+section_item: bid_sections
+section_field: sections
+
+text_suffixes: [".txt", ".md"]
+docx_suffixes: [".docx"]
+pdf_suffixes: [".pdf"]
+
+data_dir: data
+settings_file: data/settings.json
+bidder_file: data/bidder.json
+projects_dir: data/projects
+run_dir: data/run
+
+# 还没保存过模型时用这些，不写具体模型名
+model_defaults:
+  base_url: ""
+  model: ""
+  timeout_seconds: 120
+  temperature: 0.2
+  chat_path: /chat/completions

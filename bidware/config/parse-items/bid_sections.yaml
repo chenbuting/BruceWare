@@ -1,0 +1,18 @@
+id: bid_sections
+label: 标段
+description: 有几个标段或采购包，先选定做哪一个。
+output: json
+project_field: sections
+result_list: sections
+result_label: name
+prompt: |
+  任务：判断招标文件是否分成多个标段、包或份额。
+
+  只输出 JSON，不要输出其他内容。原文没有就填「{{missing}}」。
+  格式：
+  {"sections":[{"name":"标段或包的名称"}],"note":"没有分标段时说明"}
+
+  不要编造标段。只有一个项目、没有分包时，sections 给一个元素，名称用项目名称；项目名也没有就用「{{missing}}」。
+
+  招标文件：
+  {{text}}

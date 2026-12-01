@@ -1,6 +1,7 @@
 import type { ComponentType } from "react";
 
 import { AskPage } from "@/pages/AskPage";
+import { BidWarePage } from "@/pages/BidWarePage";
 import { DataPage } from "@/pages/DataPage";
 import { DrivePage } from "@/pages/DrivePage";
 import { FilesPage } from "@/pages/FilesPage";
@@ -77,6 +78,13 @@ export const MODULE_PAGES: Record<string, ModulePageEntry> = {
     wide: true,
     fill: true,
     page: AskPage,
+  },
+  bidware: {
+    title: "BidWare",
+    desc: "按招标文件写整套标书。打开页面才会启动，在模块里关闭会停掉。",
+    wide: true,
+    fill: true,
+    page: BidWarePage,
   },
   drive: {
     title: "网盘",

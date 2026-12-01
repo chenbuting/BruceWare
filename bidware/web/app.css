@@ -1,0 +1,86 @@
+/* BidWare 自己的页面。单独打开或嵌在工作台里都用这一份。 */
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  color: #1c1915;
+  background: #f6f3ee;
+}
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+h1 { font-size: 20px; margin: 0; }
+.layout { display: grid; grid-template-columns: 240px 1fr; min-height: 100%; }
+.side, .main { padding: 20px; }
+.side { background: #fff; border-right: 1px solid #e4ddd2; }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.col { display: flex; flex-direction: column; gap: 8px; }
+.muted { color: #6f675e; font-size: 13px; line-height: 1.6; }
+.err { color: #9f2d2d; font-size: 13px; }
+.ok { color: #2d6a4f; font-size: 13px; }
+.card {
+  background: #fff;
+  border: 1px solid #e4ddd2;
+  padding: 14px;
+  margin-bottom: 12px;
+}
+.project {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  padding: 8px;
+}
+.project.active { background: #f3eee6; }
+label.line { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; }
+input[type="text"], input[type="password"], input[type="number"], select, textarea {
+  width: 100%;
+  border: 1px solid #d9d0c4;
+  background: #fff;
+  padding: 6px 8px;
+}
+.btn {
+  border: 1px solid #d9d0c4;
+  background: #fff;
+  padding: 6px 10px;
+}
+.btn.primary { background: #1c1915; color: #fff; border-color: #1c1915; }
+.top { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; margin-bottom: 12px; }
+pre {
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1.7;
+  margin: 0;
+}
+.hidden { display: none; }
+.steps { display: flex; gap: 6px; overflow-x: auto; margin-bottom: 14px; }
+.step {
+  border: 1px solid transparent;
+  background: transparent;
+  color: #6f675e;
+  padding: 6px 8px;
+  white-space: nowrap;
+}
+.step.active { color: #1c1915; border-bottom: 2px solid #1c1915; }
+.step.done { color: #1c1915; }
+.split { display: grid; grid-template-columns: 220px 1fr; gap: 12px; min-height: 280px; }
+.preview {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow: auto;
+  max-height: 460px;
+  background: #fff;
+  border: 1px solid #e4ddd2;
+  padding: 12px;
+  line-height: 1.7;
+}
+.footer { display: flex; justify-content: space-between; gap: 8px; margin-top: 8px; }
+.file-btn.active { background: #f3eee6; }
+@media (max-width: 800px) {
+  .layout { grid-template-columns: 1fr; }
+  .side { border-right: 0; border-bottom: 1px solid #e4ddd2; }
+  .split { grid-template-columns: 1fr; }
+}

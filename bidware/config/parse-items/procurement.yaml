@@ -1,0 +1,11 @@
+id: procurement
+label: 采购清单
+description: 采购内容、数量和规格。
+output: markdown
+prompt: |
+  任务：提取采购清单或采购需求。保留名称、规格、单位、数量、交付和验收。
+  原文是表就整理成 Markdown 表。不要补充原文没有的列。
+  找不到就写「{{missing}}」。只输出整理结果。
+
+  招标文件：
+  {{text}}

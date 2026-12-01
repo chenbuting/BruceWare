@@ -1,0 +1,10 @@
+id: project_overview
+label: 项目概况
+description: 项目在做什么，规模和工期。
+output: markdown
+prompt: |
+  任务：整理项目概况。包括名称、背景、规模预算、时间、要实施的内容。
+  尽量用原文，不要写商务报价策略。找不到的写「{{missing}}」。只输出整理结果。
+
+  招标文件：
+  {{text}}

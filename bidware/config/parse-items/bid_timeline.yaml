@@ -1,0 +1,15 @@
+id: bid_timeline
+label: 关键时间
+description: 递交截止、开标时间和保证金。
+output: json
+prompt: |
+  任务：提取投标关键时间和保证金。
+
+  只输出 JSON，不要输出其他内容。原文没有就填「{{missing}}」。
+  格式：
+  {"submit_deadline":"投标截止时间","opening_time":"开标时间","opening_place":"开标地点","deposit":"保证金金额和方式","note":"其他必须记住的时间"}
+
+  不要编造日期。
+
+  招标文件：
+  {{text}}

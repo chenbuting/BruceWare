@@ -1,0 +1,10 @@
+id: deposit
+label: 保证金
+description: 金额、缴纳方式和退还条件。
+output: markdown
+prompt: |
+  任务：提取投标保证金的金额、形式、截止时间、退还和不退还的情形。
+  找不到就写「{{missing}}」。不要编造金额。只输出整理结果。
+
+  招标文件：
+  {{text}}

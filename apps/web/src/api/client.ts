@@ -26,6 +26,7 @@ import type {
   ResumeDoc,
   SettingsInfo,
   AskResult,
+  BidWareStatus,
   AskSheet,
   DataRow,
   DataRowList,
@@ -1384,4 +1385,14 @@ export function fetchDriveBuy(token: string) {
 
 export function testPayDriveBuy(token: string) {
   return request<DriveOrder>(`/api/v1/drive/buy/${encodeURIComponent(token)}/test-pay`, { method: "POST" });
+}
+
+/** 打开 BidWare 页面时启动它自己的程序。 */
+export function startBidWare() {
+  return request<BidWareStatus>("/api/v1/bidware/start", { method: "POST" });
+}
+
+/** 把工作台里的对话模型抄给 BidWare。 */
+export function copyBidWareModel() {
+  return request<Record<string, unknown>>("/api/v1/bidware/copy-model", { method: "POST" });
 }

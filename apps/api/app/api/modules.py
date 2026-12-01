@@ -55,6 +55,13 @@ def set_module_enabled(module_id: str, body: ModuleEnabledBody):
     if found.kind == "common":
         return fail("公共模块不能关闭")
 
+    if not body.enabled:
+        from app.bidware.launcher import stop_runtime
+
+        error = stop_runtime(module_id)
+        if error:
+            return fail(error)
+
     disabled = flag_ids("disabled")
     if body.enabled:
         disabled.discard(module_id)
