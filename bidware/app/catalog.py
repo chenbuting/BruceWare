@@ -184,7 +184,7 @@ def export_style() -> dict[str, Any]:
     return _load(CONFIG_DIR / "export.yaml")
 
 
-def _named_rows(raw: Any) -> list[dict[str, str]]:
+def _named_rows(raw: Any, extra: tuple[str, ...] = ()) -> list[dict[str, str]]:
     found = []
     for item in raw or []:
         if not isinstance(item, dict):
@@ -192,8 +192,31 @@ def _named_rows(raw: Any) -> list[dict[str, str]]:
         row_id = str(item.get("id") or "").strip()
         if not row_id:
             continue
-        found.append({"id": row_id, "label": str(item.get("label") or row_id)})
+        row = {"id": row_id, "label": str(item.get("label") or row_id)}
+        for key in extra:
+            row[key] = str(item.get(key) or "")
+        found.append(row)
     return found
+
+
+def duplicate_options() -> dict[str, Any]:
+    """查重页面用的角色、维度和比较规则。"""
+
+    raw = _load(CONFIG_DIR / "duplicate.yaml")
+    return {
+        "min_bid_files": int(raw.get("min_bid_files") or 0),
+        "compare_role": str(raw.get("compare_role") or ""),
+        "source_role": str(raw.get("source_role") or ""),
+        "min_chars": int(raw.get("min_chars") or 0),
+        "max_hits": int(raw.get("max_hits") or 0),
+        "ignore_values": [str(item) for item in raw.get("ignore_values") or []],
+        "roles": _named_rows(raw.get("roles"), extra=("hint",)),
+        "dimensions": _named_rows(raw.get("dimensions")),
+        "heading_prefixes": [str(item) for item in raw.get("heading_prefixes") or []],
+        "meta_fields": _named_rows(raw.get("meta_fields"), extra=("docx", "pdf")),
+        "export_name": str(raw.get("export_name") or "查重结果.csv"),
+        "export_columns": _named_rows(raw.get("export_columns")),
+    }
 
 
 def public_item(item: dict[str, Any]) -> dict[str, Any]:

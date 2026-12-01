@@ -6,4 +6,9 @@ truncated: 正文过长，后面已截断。
 interrupted: 解析已中断。重新打开后再解析。
 no_model: 请先在设置里填写模型地址、密钥和模型名。
 no_text: 没有抽出正文。请换文字版 Word、PDF 或 TXT。
+duplicate_need_files: 至少上传两份投标文件，才能互相比较。
+duplicate_busy: 正在查重，请等它结束。
+duplicate_empty: 这一项没有发现重复。
+duplicate_idle: 还没开始查重。
+duplicate_changed: 文件有变化，请重新查重。
 system: 你是标书编制助手。只根据给出的招标文件整理，不编造原文没有的公司、报价、资质和证书。

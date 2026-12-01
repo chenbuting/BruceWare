@@ -8,6 +8,8 @@ const state = {
   settings: null,
   bidder: null,
   panel: "flow",
+  duplicate: null,
+  dupTimer: 0,
   preview: null,
   message: "",
   error: "",
@@ -280,6 +282,149 @@ function renderBidder(main) {
       },
     }, ["保存"]),
   ]));
+}
+
+function renderDuplicate(main) {
+  const current = state.duplicate;
+  if (!current) {
+    main.append(el("p", { class: "muted" }, ["正在读取查重。"]));
+    return;
+  }
+  const roles = current.roles || [];
+  roles.forEach((role) => {
+    const input = el("input", { type: "file", accept: (state.meta?.suffixes || []).join(",") });
+    const files = (current.files || []).filter((item) => item.role === role.id);
+    main.append(el("div", { class: "card col" }, [
+      el("strong", {}, [role.label]),
+      el("p", { class: "muted" }, [role.hint || ""]),
+      el("div", { class: "row" }, [
+        input,
+        el("button", {
+          class: "btn",
+          type: "button",
+          onclick: () => uploadDuplicate(role.id, input),
+        }, ["上传"]),
+      ]),
+      ...files.map((item) => el("div", { class: "row" }, [
+        el("span", {}, [`${item.name}（${item.chars} 字）`]),
+        el("button", {
+          class: "btn",
+          type: "button",
+          onclick: () => removeDuplicate(item.id),
+        }, ["移除"]),
+      ])),
+    ]));
+  });
+  const running = current.status === "running";
+  main.append(el("div", { class: "card row" }, [
+    el("button", {
+      class: "btn primary",
+      type: "button",
+      disabled: running,
+      onclick: () => runDuplicate(),
+    }, ["开始查重"]),
+    el("button", {
+      class: "btn",
+      type: "button",
+      disabled: running || current.status !== "done",
+      onclick: () => downloadDuplicate(),
+    }, ["导出表格"]),
+    el("span", { class: current.status === "error" ? "err" : "muted" }, [duplicateStatusText(current)]),
+  ]));
+  (current.dimensions || []).forEach((dimension) => {
+    const hits = (current.hits || []).filter((item) => item.dimension === dimension.id);
+    const body = [el("strong", {}, [dimension.label])];
+    if (current.status !== "done") body.push(el("p", { class: "muted" }, ["查完后在这里看结果。"]));
+    else if (!hits.length) body.push(el("p", { class: "muted" }, ["这一项没有发现重复。"]));
+    else hits.forEach((hit) => {
+      body.push(el("pre", {}, [hit.text || ""]));
+      body.push(el("p", { class: "muted" }, [(hit.files || []).join("、")]));
+    });
+    main.append(el("div", { class: "card" }, body));
+  });
+  if (running && !state.dupTimer) state.dupTimer = window.setTimeout(refreshDuplicate, 2000);
+}
+
+function duplicateStatusText(current) {
+  if (current.status === "running") return "正在查重";
+  if (current.message) return current.message;
+  if (current.status === "done") return "查重完成";
+  return "还没开始查重";
+}
+
+async function uploadDuplicate(role, input) {
+  const file = input.files && input.files[0];
+  if (!file) {
+    state.error = "请先选择文件";
+    render();
+    return;
+  }
+  state.error = "";
+  const form = new FormData();
+  form.append("role", role);
+  form.append("file", file);
+  try {
+    state.duplicate = await api("/api/duplicate/files", { method: "POST", body: form });
+    state.message = "已上传";
+  } catch (err) {
+    state.error = err.message;
+  }
+  render();
+}
+
+async function removeDuplicate(fileId) {
+  state.error = "";
+  try {
+    state.duplicate = await api(`/api/duplicate/files/${fileId}`, { method: "DELETE" });
+  } catch (err) {
+    state.error = err.message;
+  }
+  render();
+}
+
+async function runDuplicate() {
+  state.error = "";
+  state.message = "开始查重";
+  try {
+    state.duplicate = await api("/api/duplicate/run", { method: "POST" });
+  } catch (err) {
+    state.error = err.message;
+  }
+  render();
+}
+
+async function refreshDuplicate() {
+  state.dupTimer = 0;
+  try {
+    state.duplicate = await api("/api/duplicate");
+  } catch (err) {
+    state.error = err.message;
+  }
+  render();
+}
+
+async function downloadDuplicate() {
+  state.error = "";
+  try {
+    const res = await fetch("/api/duplicate/export");
+    if (!res.ok) {
+      const body = await res.json();
+      throw new Error(body.message || "导出失败");
+    }
+    const blob = await res.blob();
+    const header = res.headers.get("Content-Disposition") || "";
+    const matched = /filename\*=UTF-8''([^;]+)/.exec(header);
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = matched ? decodeURIComponent(matched[1]) : "查重结果.csv";
+    link.click();
+    URL.revokeObjectURL(url);
+    state.message = "已开始下载表格";
+  } catch (err) {
+    state.error = err.message;
+  }
+  render();
 }
 
 function renderFiles(main, current) {
@@ -968,6 +1113,7 @@ function render() {
   if (state.message) main.append(el("p", { class: "ok" }, [state.message]));
   if (state.panel === "model") renderSettingsPanel(main);
   else if (state.panel === "bidder") renderBidder(main);
+  else if (state.panel === "duplicate") renderDuplicate(main);
   else renderFlow(main);
   const settingsBox = main.querySelector(".card.col");
   if (state.panel === "flow" && steps().find((item) => item.id === project()?.step)?.view === "settings" && settingsBox) {
@@ -995,6 +1141,16 @@ function bindSideLinks() {
   };
   document.getElementById("open-bidder").onclick = () => {
     state.panel = "bidder";
+    render();
+  };
+  document.getElementById("open-duplicate").onclick = async () => {
+    state.panel = "duplicate";
+    state.error = "";
+    try {
+      state.duplicate = await api("/api/duplicate");
+    } catch (err) {
+      state.error = err.message;
+    }
     render();
   };
   document.getElementById("open-flow").onclick = () => {

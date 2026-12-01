@@ -4,12 +4,16 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, File, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from urllib.parse import quote
+
+from fastapi import APIRouter, File, Form, UploadFile
+from fastapi.responses import FileResponse, JSONResponse, Response
 
 from app.catalog import bidder_fields, content_modes, flow_steps, mode_by_id, modes, outline_attrs, parse_items, public_item, writing_options
 from app.compose import export_docx, pause_draft, rewrite_draft, save_facts, save_outline, start_draft, start_facts, start_outline
 from app.config import app_config, model_public, phrase, public_base, save_model_settings
+from app.duplicate import add_file as add_duplicate_file
+from app.duplicate import export_csv, public_check, remove_file as remove_duplicate_file, start_check
 from app.extract import ExtractError, allowed_suffixes, extract_text
 from app.jobs import start_parse
 from app.llm import complete
@@ -290,3 +294,64 @@ def download_export(project_id: str):
     except ValueError as exc:
         return fail(str(exc))
     return FileResponse(path, filename=path.name)
+
+
+@router.get("/duplicate")
+def get_duplicate():
+    """查重当前这一次的文件和结果。"""
+
+    return ok(public_check())
+
+
+@router.post("/duplicate/files")
+async def post_duplicate_file(role: str = Form(...), file: UploadFile = File(...)):
+    name = (file.filename or "").strip()
+    suffix = ""
+    if "." in name:
+        suffix = "." + name.rsplit(".", 1)[-1].lower()
+    if suffix not in allowed_suffixes():
+        return fail("只能上传：" + "、".join(allowed_suffixes()))
+    raw = await file.read()
+    limit = store.upload_limit_bytes()
+    if limit and len(raw) > limit:
+        return fail(f"文件超过 {app_config().get('max_upload_mb')} MB")
+    try:
+        text = extract_text(name, raw)
+        return ok(add_duplicate_file(role, name, raw, text))
+    except ExtractError as exc:
+        return fail(str(exc))
+    except ValueError as exc:
+        return fail(str(exc))
+    except Exception as exc:
+        return fail(str(exc) or phrase("no_text"))
+
+
+@router.delete("/duplicate/files/{file_id}")
+def delete_duplicate_file(file_id: str):
+    try:
+        return ok(remove_duplicate_file(file_id))
+    except KeyError as exc:
+        return fail(str(exc), 404)
+    except ValueError as exc:
+        return fail(str(exc))
+
+
+@router.post("/duplicate/run")
+def post_duplicate_run():
+    try:
+        return ok(start_check())
+    except ValueError as exc:
+        return fail(str(exc))
+
+
+@router.get("/duplicate/export")
+def download_duplicate():
+    try:
+        file_name, content = export_csv()
+    except ValueError as exc:
+        return fail(str(exc))
+    return Response(
+        content=content,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(file_name)}"},
+    )

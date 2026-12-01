@@ -1,0 +1,66 @@
+# 标书查重。改比较规则只改这里。
+
+# 至少几份投标文件才开始比
+min_bid_files: 2
+
+# 哪一种文件互相比较，哪一种是共同引用的来源
+compare_role: bid
+source_role: tender
+
+# 短于这个字数的段落不比较
+min_chars: 24
+
+# 每个维度最多保留多少条，避免结果太长
+max_hits: 80
+
+# 这些元数据值太常见，不算重复
+ignore_values:
+  - Microsoft Office Word
+  - WPS Office
+
+roles:
+  - id: tender
+    label: 招标文件
+    hint: 可选。多份投标都在引用的招标原文，不算互相重复。
+  - id: bid
+    label: 投标文件
+    hint: 至少两份，用来互相比较。
+
+dimensions:
+  - id: meta
+    label: 元数据
+  - id: outline
+    label: 目录
+  - id: body
+    label: 正文
+  - id: image
+    label: 图片
+
+# Word 标题样式名前缀。对得上才算目录重复。
+heading_prefixes:
+  - Heading
+  - 标题
+
+# 文件属性名。docx 是 Word 属性，pdf 是 PDF 信息里的键。
+meta_fields:
+  - id: author
+    label: 作者
+    docx: author
+    pdf: /Author
+  - id: editor
+    label: 上次保存者
+    docx: last_modified_by
+    pdf: /LastModifiedBy
+  - id: title
+    label: 标题
+    docx: title
+    pdf: /Title
+
+export_name: 查重结果.csv
+export_columns:
+  - id: dimension
+    label: 维度
+  - id: text
+    label: 重复内容
+  - id: files
+    label: 涉及文件

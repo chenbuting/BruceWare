@@ -5,6 +5,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.config import ROOT, public_base
+from app.duplicate import mark_interrupted as mark_duplicate_interrupted
 from app.routes import router
 from app import store
 
@@ -17,6 +18,7 @@ def on_startup():
     """上次没解析完的项目，标成已中断。"""
 
     store.mark_interrupted()
+    mark_duplicate_interrupted()
 
 
 @app.get("/health")

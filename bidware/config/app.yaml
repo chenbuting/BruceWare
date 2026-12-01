@@ -30,6 +30,7 @@ data_dir: data
 settings_file: data/settings.json
 bidder_file: data/bidder.json
 projects_dir: data/projects
+duplicate_dir: data/duplicate
 run_dir: data/run
 
 # 还没保存过模型时用这些，不写具体模型名
