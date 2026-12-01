@@ -1,0 +1,6 @@
+# 导出 Word 时用的版式。改字体和字号只改这里。
+
+font_name: 宋体
+body_size_pt: 12
+heading_sizes_pt: [18, 16, 14]
+file_name: 标书.docx

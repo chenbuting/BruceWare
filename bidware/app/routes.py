@@ -5,9 +5,10 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, File, UploadFile
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 
-from app.catalog import bidder_fields, flow_steps, mode_by_id, modes, parse_items, public_item, writing_options
+from app.catalog import bidder_fields, content_modes, flow_steps, mode_by_id, modes, outline_attrs, parse_items, public_item, writing_options
+from app.compose import export_docx, pause_draft, rewrite_draft, save_facts, save_outline, start_draft, start_facts, start_outline
 from app.config import app_config, model_public, phrase, public_base, save_model_settings
 from app.extract import ExtractError, allowed_suffixes, extract_text
 from app.jobs import start_parse
@@ -38,6 +39,10 @@ def meta():
             "bidder_fields": bidder_fields(),
             "steps": flow_steps(),
             "writing": writing_options(),
+            "outline_attrs": outline_attrs(),
+            "content_modes": [
+                {"id": item["id"], "label": item["label"]} for item in content_modes()
+            ],
             "suffixes": allowed_suffixes(),
             "section_item": cfg.get("section_item") or "",
             "section_field": cfg.get("section_field") or "",
@@ -100,7 +105,15 @@ def get_one(project_id: str):
         data = store.get_project(project_id)
     except KeyError as exc:
         return fail(str(exc), 404)
-    return ok({"project": store.public_project(data), "results": store.list_results(project_id)})
+    return ok(
+        {
+            "project": store.public_project(data),
+            "results": store.list_results(project_id),
+            "outline": store.load_outline(project_id),
+            "facts": store.load_facts(project_id),
+            "drafts": store.list_drafts(project_id),
+        }
+    )
 
 
 @router.put("/projects/{project_id}")
@@ -190,3 +203,90 @@ def health_info():
     """给页面底部看的地址，方便核对没有写死端口。"""
 
     return ok({"url": public_base()})
+
+
+@router.post("/projects/{project_id}/outline")
+def post_outline(project_id: str):
+    try:
+        return ok(start_outline(project_id))
+    except KeyError as exc:
+        return fail(str(exc), 404)
+    except ValueError as exc:
+        return fail(str(exc))
+
+
+@router.put("/projects/{project_id}/outline")
+def put_outline(project_id: str, body: dict[str, Any]):
+    try:
+        store.get_project(project_id)
+        nodes = save_outline(project_id, body.get("nodes"))
+    except KeyError as exc:
+        return fail(str(exc), 404)
+    except ValueError as exc:
+        return fail(str(exc))
+    return ok(nodes)
+
+
+@router.post("/projects/{project_id}/facts")
+def post_facts(project_id: str):
+    try:
+        return ok(start_facts(project_id))
+    except KeyError as exc:
+        return fail(str(exc), 404)
+    except ValueError as exc:
+        return fail(str(exc))
+
+
+@router.put("/projects/{project_id}/facts")
+def put_facts(project_id: str, body: dict[str, Any]):
+    try:
+        store.get_project(project_id)
+        items = save_facts(project_id, body.get("items"), bool(body.get("clear_drafts")))
+    except KeyError as exc:
+        return fail(str(exc), 404)
+    except ValueError as exc:
+        return fail(str(exc))
+    return ok(items)
+
+
+@router.post("/projects/{project_id}/draft")
+def post_draft(project_id: str, body: dict[str, Any]):
+    try:
+        store.get_project(project_id)
+        return ok(start_draft(project_id, bool(body.get("replace"))))
+    except KeyError as exc:
+        return fail(str(exc), 404)
+    except ValueError as exc:
+        return fail(str(exc))
+
+
+@router.post("/projects/{project_id}/draft/pause")
+def post_pause(project_id: str):
+    try:
+        return ok(pause_draft(project_id))
+    except KeyError as exc:
+        return fail(str(exc), 404)
+    except ValueError as exc:
+        return fail(str(exc))
+
+
+@router.post("/projects/{project_id}/drafts/{node_id}/rewrite")
+def post_rewrite(project_id: str, node_id: str):
+    try:
+        store.get_project(project_id)
+        return ok(rewrite_draft(project_id, node_id))
+    except KeyError as exc:
+        return fail(str(exc), 404)
+    except ValueError as exc:
+        return fail(str(exc))
+
+
+@router.get("/projects/{project_id}/export")
+def download_export(project_id: str):
+    try:
+        path = export_docx(project_id)
+    except KeyError as exc:
+        return fail(str(exc), 404)
+    except ValueError as exc:
+        return fail(str(exc))
+    return FileResponse(path, filename=path.name)

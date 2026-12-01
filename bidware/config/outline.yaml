@@ -1,0 +1,39 @@
+# 目录上每一节可以标的属性和写法。页面按这份列表显示，不在代码里另写一套。
+
+# 暗标时，这个属性的节不写公司名。
+anonymous_attr: tech
+
+attrs:
+  - id: general
+    label: 通用
+  - id: qualification
+    label: 商务/资信
+  - id: price
+    label: 报价
+  - id: performance
+    label: 业绩
+  - id: tech
+    label: 技术
+
+content_modes:
+  - id: ai
+    label: AI 写
+    generate: true
+    template: ""
+  - id: fill
+    label: 按表填
+    generate: false
+    template: "此节按招标文件里的表格填写。导出后请核对空格。"
+  - id: manual
+    label: 人工填写
+    generate: false
+    template: "此节由人工填写。"
+  - id: seal
+    label: 签字盖章
+    generate: false
+    template: "此节线下签字盖章。程序不生成印章。"
+
+prompts:
+  outline: prompts/outline.txt
+  facts: prompts/facts.txt
+  section: prompts/section.txt

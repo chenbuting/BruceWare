@@ -15,16 +15,13 @@ steps:
     ready: true
   - id: outline
     label: 目录
-    view: pending
-    ready: false
-    pending: 目录还没做。这一步以后可以改标题、排序，并标清每一节是商务、报价还是技术。
+    view: outline
+    ready: true
   - id: facts
     label: 全局事实
-    view: pending
-    ready: false
-    pending: 全局事实还没做。这一步以后整理项目名、编号、工期、地点，让全文用同一套。
+    view: facts
+    ready: true
   - id: draft
     label: 生成正文
-    view: pending
-    ready: false
-    pending: 正文和导出 Word 还没做。这一步以后按小节写，并能单节重写。
+    view: draft
+    ready: true

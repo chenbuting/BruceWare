@@ -12,6 +12,12 @@ const state = {
   message: "",
   error: "",
   timer: 0,
+  boundId: "",
+  tree: [],
+  factItems: [],
+  picked: "",
+  wasOutline: false,
+  wasFacts: false,
 };
 
 function el(tag, attrs, children) {
@@ -70,8 +76,9 @@ async function loadDetail() {
     return;
   }
   state.detail = await api(`/api/projects/${state.currentId}`);
-  const status = project()?.parse?.status;
-  if (status === "running" && !state.timer) {
+  syncEditors();
+  const running = isRunning();
+  if (running && !state.timer) {
     state.timer = window.setTimeout(refreshDetail, 2000);
   }
   const files = project()?.files || [];
@@ -425,6 +432,321 @@ function renderParse(main, current) {
   });
 }
 
+function isRunning() {
+  const current = project();
+  if (!current) return false;
+  return [current.parse?.status, current.outline_job?.status, current.facts_job?.status, current.draft_job?.status]
+    .includes("running");
+}
+
+function syncEditors() {
+  const current = project();
+  if (!current) return;
+  const outlineBusy = current.outline_job?.status === "running";
+  const factsBusy = current.facts_job?.status === "running";
+  if (state.boundId !== current.id) {
+    state.boundId = current.id;
+    state.tree = JSON.parse(JSON.stringify(state.detail.outline || []));
+    state.factItems = JSON.parse(JSON.stringify(state.detail.facts || []));
+    state.picked = "";
+  } else {
+    if (state.wasOutline && !outlineBusy) {
+      state.tree = JSON.parse(JSON.stringify(state.detail.outline || []));
+    }
+    if (state.wasFacts && !factsBusy) {
+      state.factItems = JSON.parse(JSON.stringify(state.detail.facts || []));
+    }
+  }
+  state.wasOutline = outlineBusy;
+  state.wasFacts = factsBusy;
+}
+
+function blankNode() {
+  return {
+    id: Math.random().toString(16).slice(2, 10),
+    title: "新的一节",
+    attr: state.meta?.outline_attrs?.[0]?.id || "",
+    content_mode: state.meta?.content_modes?.[0]?.id || "",
+    children: [],
+  };
+}
+
+function findPlace(nodes, id) {
+  for (let index = 0; index < nodes.length; index += 1) {
+    if (nodes[index].id === id) return { list: nodes, index };
+    const nested = findPlace(nodes[index].children || [], id);
+    if (nested) return nested;
+  }
+  return null;
+}
+
+function parentOf(nodes, id, parent) {
+  for (const node of nodes) {
+    if (node.id === id) return parent;
+    const nested = parentOf(node.children || [], id, node);
+    if (nested) return nested;
+  }
+  return null;
+}
+
+function moveNode(id, delta) {
+  const place = findPlace(state.tree, id);
+  if (!place) return;
+  const next = place.index + delta;
+  if (next < 0 || next >= place.list.length) return;
+  const [item] = place.list.splice(place.index, 1);
+  place.list.splice(next, 0, item);
+  render();
+}
+
+function indentNode(id) {
+  const place = findPlace(state.tree, id);
+  if (!place || place.index === 0) return;
+  const previous = place.list[place.index - 1];
+  previous.children = previous.children || [];
+  const [item] = place.list.splice(place.index, 1);
+  previous.children.push(item);
+  render();
+}
+
+function outdentNode(id) {
+  const parent = parentOf(state.tree, id, null);
+  if (!parent) return;
+  const place = findPlace(state.tree, id);
+  const upper = findPlace(state.tree, parent.id);
+  if (!place || !upper) return;
+  const [item] = place.list.splice(place.index, 1);
+  upper.list.splice(upper.index + 1, 0, item);
+  render();
+}
+
+function renderNode(node, depth) {
+  const attrs = state.meta?.outline_attrs || [];
+  const modes = state.meta?.content_modes || [];
+  return el("div", {}, [
+    el("div", { class: "tree-row", style: `margin-left:${depth * 18}px` }, [
+      el("input", {
+        value: node.title || "",
+        oninput: (event) => { node.title = event.target.value; },
+      }),
+      el("select", {
+        onchange: (event) => { node.attr = event.target.value; },
+      }, attrs.map((item) => el("option", { value: item.id, selected: item.id === node.attr }, [item.label]))),
+      el("select", {
+        onchange: (event) => { node.content_mode = event.target.value; },
+      }, modes.map((item) => el("option", { value: item.id, selected: item.id === node.content_mode }, [item.label]))),
+      el("button", { class: "btn", type: "button", onclick: () => moveNode(node.id, -1) }, ["上移"]),
+      el("button", { class: "btn", type: "button", onclick: () => moveNode(node.id, 1) }, ["下移"]),
+      el("button", { class: "btn", type: "button", onclick: () => indentNode(node.id) }, ["降一级"]),
+      el("button", { class: "btn", type: "button", onclick: () => outdentNode(node.id) }, ["升一级"]),
+      el("button", { class: "btn", type: "button", onclick: () => {
+        node.children = node.children || [];
+        node.children.push(blankNode());
+        render();
+      } }, ["加子节"]),
+      el("button", { class: "btn", type: "button", onclick: () => {
+        const place = findPlace(state.tree, node.id);
+        if (place) place.list.splice(place.index, 1);
+        render();
+      } }, ["删除"]),
+    ]),
+    ...(node.children || []).map((child) => renderNode(child, depth + 1)),
+  ]);
+}
+
+function renderOutline(main, current) {
+  const job = current.outline_job || {};
+  main.append(el("div", { class: "card row" }, [
+    el("button", {
+      class: "btn primary",
+      type: "button",
+      disabled: job.status === "running",
+      onclick: () => runAction(() => api(`/api/projects/${current.id}/outline`, { method: "POST" }), "正在生成目录"),
+    }, ["生成目录"]),
+    el("button", {
+      class: "btn",
+      type: "button",
+      onclick: () => {
+        state.tree.push(blankNode());
+        render();
+      },
+    }, ["加一节"]),
+    el("button", {
+      class: "btn",
+      type: "button",
+      onclick: () => runAction(async () => {
+        await api(`/api/projects/${current.id}/outline`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ nodes: state.tree }),
+        });
+        state.message = "目录已保存";
+      }),
+    }, ["保存目录"]),
+    job.message ? el("span", { class: job.status === "error" ? "err" : "muted" }, [job.current ? `${job.current} ${job.message}` : job.message]) : null,
+  ].filter(Boolean)));
+  if (!state.tree.length) {
+    main.append(el("p", { class: "muted" }, ["还没有目录。可以生成，也可以自己加一节。"]));
+    return;
+  }
+  main.append(el("div", { class: "card" }, state.tree.map((node) => renderNode(node, 0))));
+}
+
+function renderFacts(main, current) {
+  const job = current.facts_job || {};
+  main.append(el("div", { class: "card row" }, [
+    el("button", {
+      class: "btn primary",
+      type: "button",
+      disabled: job.status === "running",
+      onclick: () => runAction(() => api(`/api/projects/${current.id}/facts`, { method: "POST" }), "正在整理全局事实"),
+    }, ["生成全局事实"]),
+    el("button", { class: "btn", type: "button", onclick: () => saveFacts(current, false) }, ["保存"]),
+    job.message ? el("span", { class: job.status === "error" ? "err" : "muted" }, [job.message]) : null,
+  ].filter(Boolean)));
+  if (!state.factItems.length) {
+    main.append(el("p", { class: "muted" }, ["还没有全局事实。生成后可以改文字。"]));
+    return;
+  }
+  state.factItems.forEach((item) => {
+    main.append(el("label", { class: "col" }, [
+      el("span", { class: "muted" }, [item.label || "事实"]),
+      el("input", { value: item.value || "", oninput: (event) => { item.value = event.target.value; } }),
+    ]));
+  });
+}
+
+async function saveFacts(current, clearDrafts) {
+  await runAction(async () => {
+    await api(`/api/projects/${current.id}/facts`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ items: state.factItems, clear_drafts: clearDrafts }),
+    });
+    state.message = clearDrafts ? "已保存，并清空了旧正文" : "全局事实已保存";
+    await loadDetail();
+  });
+}
+
+function draftLeaves() {
+  const found = [];
+  const walk = (nodes) => {
+    nodes.forEach((node) => {
+      const children = node.children || [];
+      if (children.length) walk(children);
+      else found.push(node);
+    });
+  };
+  walk(state.tree || []);
+  return found;
+}
+
+function renderDraft(main, current) {
+  const job = current.draft_job || {};
+  const drafts = state.detail?.drafts || [];
+  const nodes = draftLeaves();
+  if (!state.picked && nodes[0]) state.picked = nodes[0].id;
+  const picked = nodes.find((node) => node.id === state.picked) || nodes[0];
+  const draft = drafts.find((item) => item.id === picked?.id);
+  main.append(el("div", { class: "card row" }, [
+    el("button", {
+      class: "btn primary",
+      type: "button",
+      disabled: job.status === "running",
+      onclick: () => runAction(() => api(`/api/projects/${current.id}/draft`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ replace: false }),
+      }), "开始写正文"),
+    }, [job.status === "paused" ? "继续写" : "开始写"]),
+    el("button", {
+      class: "btn",
+      type: "button",
+      disabled: job.status !== "running",
+      onclick: () => runAction(() => api(`/api/projects/${current.id}/draft/pause`, { method: "POST" }), "这一节写完就停"),
+    }, ["暂停"]),
+    el("button", {
+      class: "btn",
+      type: "button",
+      disabled: job.status === "running",
+      onclick: () => {
+        if (!window.confirm("重新写会清掉已有正文。确定吗？")) return;
+        runAction(() => api(`/api/projects/${current.id}/draft`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ replace: true }),
+        }), "正在重写");
+      },
+    }, ["全部重写"]),
+    el("button", { class: "btn", type: "button", onclick: () => downloadWord(current) }, ["导出 Word"]),
+    job.message ? el("span", { class: job.status === "error" ? "err" : "muted" }, [job.current ? `${job.current}：${job.message}` : job.message]) : null,
+  ].filter(Boolean)));
+  if (!nodes.length) {
+    main.append(el("p", { class: "muted" }, ["先在目录里准备好章节。"]));
+    return;
+  }
+  main.append(el("div", { class: "split" }, [
+    el("div", { class: "card" }, nodes.map((node) => el("button", {
+      class: node.id === picked?.id ? "btn file-btn active" : "btn file-btn",
+      type: "button",
+      onclick: () => { state.picked = node.id; render(); },
+    }, [node.title || "未命名"]))),
+    el("div", { class: "card" }, [
+      el("strong", {}, [picked?.title || ""]),
+      el("pre", {}, [draft?.content || (draft?.error ? "" : "这一节还没写。")]),
+      draft?.error ? el("p", { class: "err" }, [draft.error]) : null,
+      el("button", {
+        class: "btn",
+        type: "button",
+        disabled: !picked || job.status === "running",
+        onclick: () => picked && runAction(() => api(`/api/projects/${current.id}/drafts/${picked.id}/rewrite`, { method: "POST" }), "正在重写这一节"),
+      }, ["重写这一节"]),
+    ].filter(Boolean)),
+  ]));
+}
+
+async function downloadWord(current) {
+  state.error = "";
+  try {
+    const res = await fetch(`/api/projects/${current.id}/export`);
+    if (!res.ok) {
+      const body = await res.json();
+      throw new Error(body.message || "导出失败");
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "标书.docx";
+    link.click();
+    URL.revokeObjectURL(url);
+    state.message = "已开始下载 Word";
+  } catch (err) {
+    state.error = err.message;
+  }
+  render();
+}
+
+async function runAction(task, pendingMessage) {
+  state.error = "";
+  state.message = pendingMessage || "";
+  render();
+  try {
+    await task();
+    await loadDetail();
+  } catch (err) {
+    if (String(err.message || "").includes("清空正文")) {
+      const current = project();
+      if (current && window.confirm("保存后会清空已经写好的正文。确定保存吗？")) {
+        await saveFacts(current, true);
+        return;
+      }
+    }
+    state.error = err.message;
+  }
+  render();
+}
+
 function renderPending(main, step) {
   main.append(el("div", { class: "card" }, [
     el("p", { class: "muted" }, [step.pending || "这一步还没做。"]),
@@ -438,6 +760,11 @@ function nextBlockReason(current, step) {
   }
   if (step.view === "parse" && current.parse?.status === "running") return "解析还在进行";
   if (step.view === "parse" && current.parse?.status !== "done") return "解析完成后才能下一步";
+  if (step.view === "outline" && current.outline_job?.status === "running") return "目录还在生成";
+  if (step.view === "outline" && !state.tree.length) return "先生成或保存目录";
+  if (step.view === "facts" && current.facts_job?.status === "running") return "全局事实还在整理";
+  if (step.view === "facts" && !state.factItems.length) return "先生成全局事实";
+  if (step.view === "draft" && current.draft_job?.status === "running") return "正文还在写";
   return "";
 }
 
@@ -461,6 +788,47 @@ async function goStep(current, stepId) {
       state.error = err.message;
       render();
       return;
+    }
+  }
+  if (step?.view === "outline" && state.tree.length) {
+    try {
+      await api(`/api/projects/${current.id}/outline`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ nodes: state.tree }),
+      });
+    } catch (err) {
+      state.error = err.message;
+      render();
+      return;
+    }
+  }
+  if (step?.view === "facts" && state.factItems.length) {
+    try {
+      await api(`/api/projects/${current.id}/facts`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ items: state.factItems, clear_drafts: false }),
+      });
+    } catch (err) {
+      if (String(err.message || "").includes("清空正文")) {
+        if (!window.confirm("保存后会清空已经写好的正文。确定保存吗？")) return;
+        try {
+          await api(`/api/projects/${current.id}/facts`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ items: state.factItems, clear_drafts: true }),
+          });
+        } catch (inner) {
+          state.error = inner.message;
+          render();
+          return;
+        }
+      } else {
+        state.error = err.message;
+        render();
+        return;
+      }
     }
   }
   try {
@@ -489,6 +857,9 @@ function renderFlow(main) {
   if (currentStep?.view === "files") renderFiles(main, current);
   else if (currentStep?.view === "settings") renderFlowSettings(main, current);
   else if (currentStep?.view === "parse") renderParse(main, current);
+  else if (currentStep?.view === "outline") renderOutline(main, current);
+  else if (currentStep?.view === "facts") renderFacts(main, current);
+  else if (currentStep?.view === "draft") renderDraft(main, current);
   else renderPending(main, currentStep);
 
   const reason = nextBlockReason(current, currentStep);

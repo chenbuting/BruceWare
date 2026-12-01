@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 from app.catalog import bidder_fields, flow_steps, mode_by_id, step_by_id, writing_options
@@ -78,6 +79,9 @@ def public_project(data: dict[str, Any]) -> dict[str, Any]:
             "current": parse.get("current") or "",
             "item_ids": parse.get("item_ids") or [],
         },
+        "outline_job": _job(data.get("outline_job")),
+        "facts_job": _job(data.get("facts_job")),
+        "draft_job": _job(data.get("draft_job")),
     }
 
 
@@ -233,6 +237,7 @@ def list_results(project_id: str) -> list[dict[str, Any]]:
 def mark_interrupted() -> None:
     """程序重新打开时，上次没跑完的解析标成中断。"""
 
+    from app.compose import interrupt_jobs
     from app.config import phrase
 
     root = _projects_dir()
@@ -242,13 +247,19 @@ def mark_interrupted() -> None:
         path = child / "project.json"
         data = load_json(path)
         parse = data.get("parse") if isinstance(data.get("parse"), dict) else None
-        if not data.get("id") or not parse or parse.get("status") != "running":
+        if not data.get("id"):
             continue
-        parse["status"] = "error"
-        parse["message"] = phrase("interrupted")
-        parse["current"] = ""
-        data["parse"] = parse
-        save_project(data)
+        changed = False
+        if parse and parse.get("status") == "running":
+            parse["status"] = "error"
+            parse["message"] = phrase("interrupted")
+            parse["current"] = ""
+            data["parse"] = parse
+            changed = True
+        if interrupt_jobs(data):
+            changed = True
+        if changed:
+            save_project(data)
 
 
 def load_bidder() -> dict[str, str]:
@@ -310,3 +321,96 @@ def _positive_int(value: Any, label: str) -> int:
 
 def upload_limit_bytes() -> int:
     return int(app_config().get("max_upload_mb") or 0) * 1024 * 1024
+
+
+def _job(raw: Any) -> dict[str, str]:
+    job = raw if isinstance(raw, dict) else {}
+    return {
+        "status": str(job.get("status") or "idle"),
+        "message": str(job.get("message") or ""),
+        "current": str(job.get("current") or ""),
+    }
+
+
+def clip_text(text: str) -> str:
+    """送进模型前按配置截断。"""
+
+    from app.config import phrase
+
+    limit = int(app_config().get("prompt_chars") or 0)
+    if limit > 0 and len(text) > limit:
+        return text[:limit] + "\n\n" + phrase("truncated")
+    return text
+
+
+def load_outline(project_id: str) -> list[dict[str, Any]]:
+    get_project(project_id)
+    data = load_json(_project_dir(project_id) / "outline.json")
+    nodes = data.get("nodes")
+    return nodes if isinstance(nodes, list) else []
+
+
+def save_outline(project_id: str, nodes: list[dict[str, Any]]) -> None:
+    get_project(project_id)
+    save_json(_project_dir(project_id) / "outline.json", {"nodes": nodes})
+
+
+def load_facts(project_id: str) -> list[dict[str, str]]:
+    get_project(project_id)
+    data = load_json(_project_dir(project_id) / "facts.json")
+    items = data.get("items")
+    return items if isinstance(items, list) else []
+
+
+def save_facts(project_id: str, items: list[dict[str, str]]) -> None:
+    get_project(project_id)
+    save_json(_project_dir(project_id) / "facts.json", {"items": items})
+
+
+def list_drafts(project_id: str) -> list[dict[str, Any]]:
+    get_project(project_id)
+    folder = _project_dir(project_id) / "drafts"
+    if not folder.is_dir():
+        return []
+    found = []
+    for path in sorted(folder.glob("*.json")):
+        data = load_json(path)
+        if data.get("id"):
+            found.append(data)
+    return found
+
+
+def save_draft(project_id: str, draft: dict[str, Any]) -> None:
+    folder = _project_dir(project_id) / "drafts"
+    folder.mkdir(parents=True, exist_ok=True)
+    save_json(folder / f"{draft['id']}.json", draft)
+
+
+def clear_drafts(project_id: str) -> None:
+    folder = _project_dir(project_id) / "drafts"
+    if not folder.is_dir():
+        return
+    for path in folder.glob("*.json"):
+        path.unlink(missing_ok=True)
+
+
+def walk_leaves(nodes: list[dict[str, Any]]) -> list[tuple[dict[str, Any], int]]:
+    """拿出没有子节的目录项，用来写正文。"""
+
+    found: list[tuple[dict[str, Any], int]] = []
+
+    def walk(items: list[dict[str, Any]], depth: int) -> None:
+        for node in items:
+            children = node.get("children") or []
+            if children:
+                walk(children, depth + 1)
+            else:
+                found.append((node, depth))
+
+    walk(nodes, 1)
+    return found
+
+
+def export_path(project_id: str, file_name: str):
+    safe = Path(file_name).name or "标书.docx"
+    return _project_dir(project_id) / "export" / safe

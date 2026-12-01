@@ -135,6 +135,67 @@ def bidder_fields() -> list[dict[str, str]]:
     return fields
 
 
+def _outline_config() -> dict[str, Any]:
+    return _load(CONFIG_DIR / "outline.yaml")
+
+
+def outline_attrs() -> list[dict[str, str]]:
+    """目录属性，例如技术、报价。"""
+
+    return _named_rows(_outline_config().get("attrs"))
+
+
+def content_modes() -> list[dict[str, Any]]:
+    """每一节怎么写。generate 为真才调用模型。"""
+
+    found = []
+    for item in _outline_config().get("content_modes") or []:
+        if not isinstance(item, dict):
+            continue
+        mode_id = str(item.get("id") or "").strip()
+        if not mode_id:
+            continue
+        found.append(
+            {
+                "id": mode_id,
+                "label": str(item.get("label") or mode_id),
+                "generate": bool(item.get("generate")),
+                "template": str(item.get("template") or ""),
+            }
+        )
+    return found
+
+
+def anonymous_attr() -> str:
+    return str(_outline_config().get("anonymous_attr") or "")
+
+
+def read_prompt(name: str) -> str:
+    """按 outline.yaml 里的文件名读提示词。"""
+
+    prompts = _outline_config().get("prompts") or {}
+    relative = str(prompts.get(name) or "")
+    if not relative:
+        raise ValueError("没有这项提示词")
+    return (CONFIG_DIR / relative).read_text(encoding="utf-8")
+
+
+def export_style() -> dict[str, Any]:
+    return _load(CONFIG_DIR / "export.yaml")
+
+
+def _named_rows(raw: Any) -> list[dict[str, str]]:
+    found = []
+    for item in raw or []:
+        if not isinstance(item, dict):
+            continue
+        row_id = str(item.get("id") or "").strip()
+        if not row_id:
+            continue
+        found.append({"id": row_id, "label": str(item.get("label") or row_id)})
+    return found
+
+
 def public_item(item: dict[str, Any]) -> dict[str, Any]:
     """给页面的解析项，不带提示词。"""
 
