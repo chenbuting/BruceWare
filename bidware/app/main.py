@@ -6,6 +6,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.config import ROOT, public_base
 from app.duplicate import mark_interrupted as mark_duplicate_interrupted
+from app.reject import mark_interrupted as mark_reject_interrupted
 from app.routes import router
 from app import store
 
@@ -19,6 +20,7 @@ def on_startup():
 
     store.mark_interrupted()
     mark_duplicate_interrupted()
+    mark_reject_interrupted()
 
 
 @app.get("/health")

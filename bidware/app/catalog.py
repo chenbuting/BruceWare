@@ -219,6 +219,40 @@ def duplicate_options() -> dict[str, Any]:
     }
 
 
+def reject_options() -> dict[str, Any]:
+    """废标项检查的步骤、检查种类和提示词路径。"""
+
+    raw = _load(CONFIG_DIR / "reject.yaml")
+    checks = []
+    for item in raw.get("checks") or []:
+        if not isinstance(item, dict):
+            continue
+        check_id = str(item.get("id") or "").strip()
+        if not check_id:
+            continue
+        checks.append(
+            {
+                "id": check_id,
+                "label": str(item.get("label") or check_id),
+                "enabled": bool(item.get("enabled", True)),
+                "needs_items": bool(item.get("needs_items")),
+                "prompt": str(item.get("prompt") or ""),
+            }
+        )
+    return {
+        "tender_role": str(raw.get("tender_role") or ""),
+        "bid_role": str(raw.get("bid_role") or ""),
+        "min_tender_files": int(raw.get("min_tender_files") or 0),
+        "min_bid_files": int(raw.get("min_bid_files") or 0),
+        "steps": _named_rows(raw.get("steps"), extra=("view",)),
+        "roles": _named_rows(raw.get("roles"), extra=("hint",)),
+        "checks": checks,
+        "extract_prompt": str(raw.get("extract_prompt") or ""),
+        "export_name": str(raw.get("export_name") or "废标项检查.csv"),
+        "export_columns": _named_rows(raw.get("export_columns")),
+    }
+
+
 def public_item(item: dict[str, Any]) -> dict[str, Any]:
     """给页面的解析项，不带提示词。"""
 

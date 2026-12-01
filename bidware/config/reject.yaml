@@ -1,0 +1,59 @@
+# 废标项检查。改步骤、检查种类和提示词只改这里。
+
+tender_role: tender
+bid_role: bid
+min_tender_files: 1
+min_bid_files: 1
+
+steps:
+  - id: files
+    label: 选择文件
+    view: files
+  - id: items
+    label: 检查项
+    view: items
+  - id: result
+    label: 检查结果
+    view: result
+
+roles:
+  - id: tender
+    label: 招标文件
+    hint: 用来抽出无效投标和废标条款。
+  - id: bid
+    label: 投标文件
+    hint: 检查这一份。可以上传多份，结果按文件分开看。
+
+checks:
+  - id: rejection
+    label: 废标项检查
+    enabled: true
+    needs_items: true
+    prompt: prompts/reject-check.txt
+  - id: typo
+    label: 错别字检查
+    enabled: true
+    needs_items: false
+    prompt: prompts/reject-typo.txt
+  - id: logic
+    label: 逻辑检查
+    enabled: true
+    needs_items: false
+    prompt: prompts/reject-logic.txt
+
+extract_prompt: prompts/reject-extract.txt
+
+export_name: 废标项检查.csv
+export_columns:
+  - id: check
+    label: 检查
+  - id: file
+    label: 文件
+  - id: title
+    label: 问题
+  - id: evidence
+    label: 依据
+  - id: reason
+    label: 原因
+  - id: suggestion
+    label: 建议

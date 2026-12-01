@@ -10,6 +10,9 @@ const state = {
   panel: "flow",
   duplicate: null,
   dupTimer: 0,
+  reject: null,
+  rejectTimer: 0,
+  rejectFile: "",
   preview: null,
   message: "",
   error: "",
@@ -418,6 +421,309 @@ async function downloadDuplicate() {
     const link = document.createElement("a");
     link.href = url;
     link.download = matched ? decodeURIComponent(matched[1]) : "查重结果.csv";
+    link.click();
+    URL.revokeObjectURL(url);
+    state.message = "已开始下载表格";
+  } catch (err) {
+    state.error = err.message;
+  }
+  render();
+}
+
+function renderReject(main) {
+  const current = state.reject;
+  if (!current) {
+    main.append(el("p", { class: "muted" }, ["正在读取废标项检查。"]));
+    return;
+  }
+  const steps = current.steps || [];
+  const step = steps.find((item) => item.id === current.step) || steps[0];
+  main.append(el("div", { class: "steps" }, steps.map((item) => el("button", {
+    class: item.id === step?.id ? "step active" : "step",
+    type: "button",
+    onclick: () => moveReject(item.id),
+  }, [item.label]))));
+  if (step?.view === "items") renderRejectItems(main, current);
+  else if (step?.view === "result") renderRejectResult(main, current);
+  else renderRejectFiles(main, current);
+  if (current.status === "running" && !state.rejectTimer) {
+    state.rejectTimer = window.setTimeout(refreshReject, 2000);
+  }
+}
+
+function renderRejectFiles(main, current) {
+  (current.roles || []).forEach((role) => {
+    const input = el("input", { type: "file", accept: (state.meta?.suffixes || []).join(",") });
+    const files = (current.files || []).filter((item) => item.role === role.id);
+    main.append(el("div", { class: "card col" }, [
+      el("strong", {}, [role.label]),
+      el("p", { class: "muted" }, [role.hint || ""]),
+      el("div", { class: "row" }, [
+        input,
+        el("button", { class: "btn", type: "button", onclick: () => uploadReject(role.id, input) }, ["上传"]),
+      ]),
+      ...files.map((item) => el("div", { class: "row" }, [
+        el("span", {}, [`${item.name}（${item.chars} 字）`]),
+        el("button", { class: "btn", type: "button", onclick: () => removeReject(item.id) }, ["移除"]),
+      ])),
+    ]));
+  });
+  const tenderCount = (current.files || []).filter((item) => item.role === current.tender_role && item.chars > 0).length;
+  const bidCount = (current.files || []).filter((item) => item.role === current.bid_role).length;
+  const ready = tenderCount >= current.min_tender_files && bidCount >= current.min_bid_files;
+  main.append(el("div", { class: "footer" }, [
+    el("span", { class: "muted" }, [ready ? "" : "先上传招标文件和投标文件"]),
+    el("button", {
+      class: "btn primary",
+      type: "button",
+      disabled: !ready || current.status === "running",
+      onclick: () => moveReject(rejectStepByView(current, "items")),
+    }, ["下一步"]),
+  ]));
+}
+
+function renderRejectItems(main, current) {
+  main.append(el("div", { class: "card row" }, [
+    el("button", {
+      class: "btn",
+      type: "button",
+      disabled: current.status === "running",
+      onclick: () => runRejectExtract(),
+    }, ["重新提取"]),
+    el("button", {
+      class: "btn",
+      type: "button",
+      disabled: current.status === "running",
+      onclick: () => {
+        current.items = current.items || [];
+        current.items.push({ id: "", text: "", source: "custom", enabled: true });
+        render();
+      },
+    }, ["加一条"]),
+    el("span", { class: current.status === "error" ? "err" : "muted" }, [rejectStatusText(current)]),
+  ]));
+  if (!(current.items || []).length) {
+    main.append(el("p", { class: "muted" }, ["还没有检查项。"]));
+  }
+  (current.items || []).forEach((item) => {
+    main.append(el("div", { class: "card row" }, [
+      el("input", { type: "checkbox", checked: item.enabled ? "checked" : false, onchange: (event) => { item.enabled = event.target.checked; } }),
+      el("input", { value: item.text || "", oninput: (event) => { item.text = event.target.value; if (!item.source) item.source = "custom"; } }),
+      el("span", { class: "muted" }, [item.source === "custom" ? "自定义" : "抽出"]),
+      el("button", {
+        class: "btn",
+        type: "button",
+        onclick: () => {
+          current.items = current.items.filter((row) => row !== item);
+          render();
+        },
+      }, ["删除"]),
+    ]));
+  });
+  main.append(el("div", { class: "footer" }, [
+    el("button", { class: "btn", type: "button", onclick: () => moveReject(rejectStepByView(current, "files")) }, ["上一步"]),
+    el("button", {
+      class: "btn primary",
+      type: "button",
+      disabled: current.status === "running",
+      onclick: () => moveReject(rejectStepByView(current, "result")),
+    }, ["下一步"]),
+  ]));
+}
+
+function renderRejectResult(main, current) {
+  const running = current.status === "running";
+  const bids = (current.files || []).filter((item) => item.role === current.bid_role);
+  main.append(el("div", { class: "card row" }, [
+    ...(current.checks || []).map((item) => el("label", { class: "line" }, [
+      el("input", {
+        type: "checkbox",
+        checked: item.enabled ? "checked" : false,
+        onchange: (event) => { item.enabled = event.target.checked; },
+      }),
+      el("span", {}, [item.label]),
+    ])),
+    el("button", { class: "btn primary", type: "button", disabled: running, onclick: () => runReject() }, ["开始检查"]),
+    el("button", {
+      class: "btn",
+      type: "button",
+      disabled: running || current.status !== "done",
+      onclick: () => downloadReject(),
+    }, ["导出表格"]),
+    el("span", { class: current.status === "error" ? "err" : "muted" }, [rejectStatusText(current)]),
+  ]));
+  main.append(el("label", { class: "col" }, [
+    el("span", { class: "muted" }, ["按投标文件看"]),
+    el("select", {
+      onchange: (event) => { state.rejectFile = event.target.value; render(); },
+    }, [
+      el("option", { value: "", selected: !state.rejectFile }, ["全部"]),
+      ...bids.map((item) => el("option", { value: item.id, selected: state.rejectFile === item.id }, [item.name])),
+    ]),
+  ]));
+  const findings = (current.findings || []).filter((item) => !state.rejectFile || item.file_id === state.rejectFile);
+  if (current.status === "done" && !findings.length) {
+    main.append(el("p", { class: "muted" }, ["这次没有查出问题。"]));
+  }
+  findings.forEach((item) => {
+    const check = (current.checks || []).find((row) => row.id === item.check);
+    main.append(el("div", { class: "card" }, [
+      el("strong", {}, [item.title || "问题"]),
+      el("p", { class: "muted" }, [[check?.label, item.file_name].filter(Boolean).join(" · ")]),
+      item.evidence ? el("pre", {}, [item.evidence]) : null,
+      item.reason ? el("p", {}, [item.reason]) : null,
+      item.suggestion ? el("p", { class: "muted" }, [item.suggestion]) : null,
+      el("button", { class: "btn", type: "button", onclick: () => deleteFinding(item.id) }, ["不是问题"]),
+    ].filter(Boolean)));
+  });
+  main.append(el("div", { class: "footer" }, [
+    el("button", { class: "btn", type: "button", onclick: () => moveReject(rejectStepByView(current, "items")) }, ["上一步"]),
+  ]));
+}
+
+function rejectStepByView(current, view) {
+  return (current.steps || []).find((item) => item.view === view)?.id || "";
+}
+
+function rejectView(current) {
+  return (current.steps || []).find((item) => item.id === current.step)?.view || "";
+}
+
+function rejectStatusText(current) {
+  if (current.status === "running") return rejectView(current) === "items" ? "正在提取检查项" : "正在检查";
+  return current.message || "";
+}
+
+async function refreshReject() {
+  state.rejectTimer = 0;
+  try {
+    state.reject = await api("/api/reject");
+  } catch (err) {
+    state.error = err.message;
+  }
+  render();
+}
+
+async function uploadReject(role, input) {
+  const file = input.files && input.files[0];
+  if (!file) {
+    state.error = "请先选择文件";
+    render();
+    return;
+  }
+  const form = new FormData();
+  form.append("role", role);
+  form.append("file", file);
+  try {
+    state.reject = await api("/api/reject/files", { method: "POST", body: form });
+    state.error = "";
+    state.message = "已上传";
+  } catch (err) {
+    state.error = err.message;
+  }
+  render();
+}
+
+async function removeReject(fileId) {
+  try {
+    state.reject = await api(`/api/reject/files/${fileId}`, { method: "DELETE" });
+    state.error = "";
+  } catch (err) {
+    state.error = err.message;
+  }
+  render();
+}
+
+async function moveReject(stepId) {
+  const current = state.reject;
+  if (!current) return;
+  state.error = "";
+  try {
+    const targetView = (current.steps || []).find((item) => item.id === stepId)?.view;
+    if (targetView === "items" && rejectView(current) === "files" && !(current.items || []).length) {
+      state.reject = await api("/api/reject/extract", { method: "POST" });
+      state.message = "正在提取检查项";
+      render();
+      return;
+    }
+    if (rejectView(current) === "items" && targetView !== "items") {
+      state.reject = await api("/api/reject/items", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ items: current.items || [] }),
+      });
+    }
+    state.reject = await api("/api/reject/step", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ step: stepId }),
+    });
+  } catch (err) {
+    state.error = err.message;
+  }
+  render();
+}
+
+async function runRejectExtract() {
+  try {
+    if (state.reject) {
+      state.reject = await api("/api/reject/items", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ items: state.reject.items || [] }),
+      });
+    }
+    state.reject = await api("/api/reject/extract", { method: "POST" });
+    state.error = "";
+    state.message = "正在提取检查项";
+  } catch (err) {
+    state.error = err.message;
+  }
+  render();
+}
+
+async function runReject() {
+  try {
+    state.reject = await api("/api/reject/checks", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ checks: state.reject?.checks || [] }),
+    });
+    state.reject = await api("/api/reject/run", { method: "POST" });
+    state.error = "";
+    state.message = "正在检查";
+  } catch (err) {
+    state.error = err.message;
+  }
+  render();
+}
+
+async function deleteFinding(findingId) {
+  if (!window.confirm("确定这条不是问题？删掉后导出里也不会有。")) return;
+  try {
+    state.reject = await api(`/api/reject/findings/${findingId}`, { method: "DELETE" });
+    state.error = "";
+  } catch (err) {
+    state.error = err.message;
+  }
+  render();
+}
+
+async function downloadReject() {
+  state.error = "";
+  try {
+    const res = await fetch("/api/reject/export");
+    if (!res.ok) {
+      const body = await res.json();
+      throw new Error(body.message || "导出失败");
+    }
+    const blob = await res.blob();
+    const header = res.headers.get("Content-Disposition") || "";
+    const matched = /filename\*=UTF-8''([^;]+)/.exec(header);
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = matched ? decodeURIComponent(matched[1]) : "废标项检查.csv";
     link.click();
     URL.revokeObjectURL(url);
     state.message = "已开始下载表格";
@@ -1114,6 +1420,7 @@ function render() {
   if (state.panel === "model") renderSettingsPanel(main);
   else if (state.panel === "bidder") renderBidder(main);
   else if (state.panel === "duplicate") renderDuplicate(main);
+  else if (state.panel === "reject") renderReject(main);
   else renderFlow(main);
   const settingsBox = main.querySelector(".card.col");
   if (state.panel === "flow" && steps().find((item) => item.id === project()?.step)?.view === "settings" && settingsBox) {
@@ -1148,6 +1455,16 @@ function bindSideLinks() {
     state.error = "";
     try {
       state.duplicate = await api("/api/duplicate");
+    } catch (err) {
+      state.error = err.message;
+    }
+    render();
+  };
+  document.getElementById("open-reject").onclick = async () => {
+    state.panel = "reject";
+    state.error = "";
+    try {
+      state.reject = await api("/api/reject");
     } catch (err) {
       state.error = err.message;
     }

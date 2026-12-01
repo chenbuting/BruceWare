@@ -15,6 +15,9 @@ from app.config import app_config, model_public, phrase, public_base, save_model
 from app.duplicate import add_file as add_duplicate_file
 from app.duplicate import export_csv, public_check, remove_file as remove_duplicate_file, start_check
 from app.extract import ExtractError, allowed_suffixes, extract_text
+from app.reject import add_file as add_reject_file
+from app.reject import delete_finding, export_csv as export_reject_csv, public_check as public_reject
+from app.reject import remove_file as remove_reject_file, save_checks, save_items, set_step, start_extract, start_run
 from app.jobs import start_parse
 from app.llm import complete
 from app import store
@@ -348,6 +351,109 @@ def post_duplicate_run():
 def download_duplicate():
     try:
         file_name, content = export_csv()
+    except ValueError as exc:
+        return fail(str(exc))
+    return Response(
+        content=content,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(file_name)}"},
+    )
+
+
+@router.get("/reject")
+def get_reject():
+    """废标项检查当前这一次的文件、检查项和结果。"""
+
+    return ok(public_reject())
+
+
+@router.post("/reject/files")
+async def post_reject_file(role: str = Form(...), file: UploadFile = File(...)):
+    name = (file.filename or "").strip()
+    suffix = ""
+    if "." in name:
+        suffix = "." + name.rsplit(".", 1)[-1].lower()
+    if suffix not in allowed_suffixes():
+        return fail("只能上传：" + "、".join(allowed_suffixes()))
+    raw = await file.read()
+    limit = store.upload_limit_bytes()
+    if limit and len(raw) > limit:
+        return fail(f"文件超过 {app_config().get('max_upload_mb')} MB")
+    try:
+        text = extract_text(name, raw)
+        return ok(add_reject_file(role, name, raw, text))
+    except ExtractError as exc:
+        return fail(str(exc))
+    except ValueError as exc:
+        return fail(str(exc))
+    except Exception as exc:
+        return fail(str(exc) or phrase("no_text"))
+
+
+@router.delete("/reject/files/{file_id}")
+def delete_reject_file(file_id: str):
+    try:
+        return ok(remove_reject_file(file_id))
+    except KeyError as exc:
+        return fail(str(exc), 404)
+    except ValueError as exc:
+        return fail(str(exc))
+
+
+@router.put("/reject/step")
+def put_reject_step(body: dict[str, Any]):
+    try:
+        return ok(set_step(str(body.get("step") or "")))
+    except ValueError as exc:
+        return fail(str(exc))
+
+
+@router.put("/reject/items")
+def put_reject_items(body: dict[str, Any]):
+    try:
+        return ok(save_items(body.get("items")))
+    except ValueError as exc:
+        return fail(str(exc))
+
+
+@router.put("/reject/checks")
+def put_reject_checks(body: dict[str, Any]):
+    try:
+        return ok(save_checks(body.get("checks")))
+    except ValueError as exc:
+        return fail(str(exc))
+
+
+@router.post("/reject/extract")
+def post_reject_extract():
+    try:
+        return ok(start_extract())
+    except ValueError as exc:
+        return fail(str(exc))
+
+
+@router.post("/reject/run")
+def post_reject_run():
+    try:
+        return ok(start_run())
+    except ValueError as exc:
+        return fail(str(exc))
+
+
+@router.delete("/reject/findings/{finding_id}")
+def delete_reject_finding(finding_id: str):
+    try:
+        return ok(delete_finding(finding_id))
+    except KeyError as exc:
+        return fail(str(exc), 404)
+    except ValueError as exc:
+        return fail(str(exc))
+
+
+@router.get("/reject/export")
+def download_reject():
+    try:
+        file_name, content = export_reject_csv()
     except ValueError as exc:
         return fail(str(exc))
     return Response(
