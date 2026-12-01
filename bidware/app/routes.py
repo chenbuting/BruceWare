@@ -14,6 +14,7 @@ from app.compose import export_docx, pause_draft, rewrite_draft, save_facts, sav
 from app.config import app_config, model_public, phrase, public_base, save_model_settings
 from app.duplicate import add_file as add_duplicate_file
 from app.duplicate import export_csv, public_check, remove_file as remove_duplicate_file, start_check
+from app.credential import add_image, delete_image, delete_record, image_file, public_library, save_record, save_values, save_watermark
 from app.extract import ExtractError, allowed_suffixes, extract_text
 from app.reject import add_file as add_reject_file
 from app.reject import delete_finding, export_csv as export_reject_csv, public_check as public_reject
@@ -90,6 +91,89 @@ def get_bidder():
 @router.put("/bidder")
 def put_bidder(body: dict[str, Any]):
     return ok({"fields": bidder_fields(), "values": store.save_bidder(body)})
+
+
+@router.get("/credential")
+def get_credential():
+    """资信库全部分类、单值字段和记录。"""
+
+    return ok(public_library())
+
+
+@router.put("/credential/sections/{section_id}")
+def put_credential_values(section_id: str, body: dict[str, Any]):
+    try:
+        return ok(save_values(section_id, body))
+    except ValueError as exc:
+        return fail(str(exc))
+
+
+@router.put("/credential/watermark")
+def put_watermark(body: dict[str, Any]):
+    try:
+        return ok(save_watermark(body))
+    except ValueError as exc:
+        return fail(str(exc))
+
+
+@router.post("/credential/{section_id}/records")
+def post_record(section_id: str, body: dict[str, Any]):
+    try:
+        return ok(save_record(section_id, "", body))
+    except ValueError as exc:
+        return fail(str(exc))
+
+
+@router.put("/credential/{section_id}/records/{record_id}")
+def put_record(section_id: str, record_id: str, body: dict[str, Any]):
+    try:
+        return ok(save_record(section_id, record_id, body))
+    except KeyError as exc:
+        return fail(str(exc), 404)
+    except ValueError as exc:
+        return fail(str(exc))
+
+
+@router.delete("/credential/{section_id}/records/{record_id}")
+def remove_record(section_id: str, record_id: str):
+    try:
+        return ok(delete_record(section_id, record_id))
+    except KeyError as exc:
+        return fail(str(exc), 404)
+    except ValueError as exc:
+        return fail(str(exc))
+
+
+@router.post("/credential/{section_id}/records/{record_id}/images")
+async def post_record_image(section_id: str, record_id: str, file: UploadFile = File(...)):
+    name = (file.filename or "").strip()
+    raw = await file.read()
+    limit = store.upload_limit_bytes()
+    if limit and len(raw) > limit:
+        return fail(f"文件超过 {app_config().get('max_upload_mb')} MB")
+    try:
+        return ok(add_image(section_id, record_id, name, raw))
+    except KeyError as exc:
+        return fail(str(exc), 404)
+    except ValueError as exc:
+        return fail(str(exc))
+
+
+@router.delete("/credential/images/{image_id}")
+def remove_image(image_id: str):
+    try:
+        return ok(delete_image(image_id))
+    except KeyError as exc:
+        return fail(str(exc), 404)
+
+
+@router.get("/credential/images/{image_id}")
+def get_image(image_id: str):
+    try:
+        path = image_file(image_id)
+    except KeyError as exc:
+        return fail(str(exc), 404)
+    return FileResponse(path)
 
 
 @router.get("/projects")

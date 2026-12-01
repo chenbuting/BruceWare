@@ -7,6 +7,9 @@ const state = {
   detail: null,
   settings: null,
   bidder: null,
+  credential: null,
+  credentialTab: "",
+  recordForm: null,
   panel: "flow",
   duplicate: null,
   dupTimer: 0,
@@ -251,32 +254,96 @@ async function testModel() {
 }
 
 function renderBidder(main) {
-  const values = state.bidder?.values || {};
+  const library = state.credential;
+  if (!library) {
+    main.append(el("p", { class: "muted" }, ["正在读取资信库。"]));
+    return;
+  }
+  const sections = library.sections || [];
+  const current = sections.find((item) => item.id === state.credentialTab) || sections[0];
+  if (current && state.credentialTab !== current.id) state.credentialTab = current.id;
+  main.append(el("div", { class: "card" }, [
+    el("strong", {}, ["资信库"]),
+    el("p", { class: "muted" }, ["这是你自己的公司资料，多个标书共用，不写进项目文件夹。"]),
+  ]));
+  main.append(el("div", { class: "steps" }, sections.map((item) => el("button", {
+    class: item.id === current?.id ? "step active" : "step",
+    type: "button",
+    onclick: () => {
+      state.credentialTab = item.id;
+      state.recordForm = null;
+      render();
+    },
+  }, [item.label]))));
+  if (!current) return;
+  if (current.kind === "records") renderCredentialRecords(main, current);
+  else if (current.kind === "watermark") renderCredentialWatermark(main, current);
+  else renderCredentialFields(main, current);
+}
+
+function credentialInput(item, value) {
+  if (item.multiline) return el("textarea", { rows: "4" }, []);
+  return el("input", { type: "text", value: value || "" });
+}
+
+function renderCredentialFields(main, section) {
+  const values = state.credential?.values || {};
   const inputs = {};
-  const fields = (state.bidder?.fields || []).map((item) => {
-    const input = el("input", { type: "text", value: values[item.id] || "" });
+  const fields = (section.fields || []).map((item) => {
+    const input = credentialInput(item, values[item.id]);
+    if (item.multiline) input.value = values[item.id] || "";
     inputs[item.id] = input;
     return field(item.label, input);
   });
   main.append(el("div", { class: "card col" }, [
-    el("strong", {}, ["投标人"]),
-    el("p", { class: "muted" }, ["这是你自己的公司资料，多个标书共用，不写进项目文件夹。"]),
     ...fields,
     el("button", {
       class: "btn primary",
       type: "button",
+      onclick: () => saveCredentialFields(section.id, inputs),
+    }, ["保存"]),
+  ]));
+}
+
+async function saveCredentialFields(sectionId, inputs) {
+  const payload = {};
+  Object.entries(inputs).forEach(([key, input]) => {
+    payload[key] = input.value;
+  });
+  try {
+    state.credential = await api(`/api/credential/sections/${sectionId}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ values: payload }),
+    });
+    state.bidder = await api("/api/bidder");
+    state.message = "已保存";
+    state.error = "";
+  } catch (err) {
+    state.error = err.message;
+  }
+  render();
+}
+
+function renderCredentialWatermark(main, section) {
+  const watermark = state.credential?.watermark || {};
+  const input = el("input", { type: "text", value: watermark.content || "" });
+  const box = el("input", { type: "checkbox", checked: watermark.enabled ? "checked" : false });
+  main.append(el("div", { class: "card col" }, [
+    section.hint ? el("p", { class: "muted" }, [section.hint]) : null,
+    el("label", { class: "line" }, [box, el("span", {}, ["启用水印"])]),
+    field("水印文字", input),
+    el("button", {
+      class: "btn primary",
+      type: "button",
       onclick: async () => {
-        const payload = {};
-        Object.entries(inputs).forEach(([key, input]) => {
-          payload[key] = input.value;
-        });
         try {
-          state.bidder = await api("/api/bidder", {
+          state.credential = await api("/api/credential/watermark", {
             method: "PUT",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ values: payload }),
+            body: JSON.stringify({ enabled: box.checked, content: input.value }),
           });
-          state.message = "投标人资料已保存";
+          state.message = "水印设置已保存";
           state.error = "";
         } catch (err) {
           state.error = err.message;
@@ -284,7 +351,134 @@ function renderBidder(main) {
         render();
       },
     }, ["保存"]),
+  ].filter(Boolean)));
+}
+
+function renderCredentialRecords(main, section) {
+  const rows = state.credential?.records?.[section.id] || [];
+  const form = state.recordForm && state.recordForm.section === section.id ? state.recordForm : null;
+  main.append(el("div", { class: "card row" }, [
+    el("button", {
+      class: "btn",
+      type: "button",
+      onclick: () => {
+        const values = {};
+        (section.fields || []).forEach((item) => { values[item.id] = ""; });
+        state.recordForm = { section: section.id, id: "", values };
+        render();
+      },
+    }, ["新增"]),
   ]));
+  if (form) main.append(recordEditor(section, form));
+  if (!rows.length) main.append(el("p", { class: "muted" }, ["还没有记录。"]));
+  rows.forEach((record) => {
+    const title = record.values?.name || "未命名";
+    main.append(el("div", { class: "card" }, [
+      el("strong", {}, [title]),
+      el("div", { class: "row" }, [
+        el("button", {
+          class: "btn",
+          type: "button",
+          onclick: () => {
+            state.recordForm = { section: section.id, id: record.id, values: { ...record.values } };
+            render();
+          },
+        }, ["编辑"]),
+        el("button", { class: "btn", type: "button", onclick: () => deleteCredentialRecord(section.id, record.id) }, ["删除"]),
+      ]),
+      ...(record.images || []).map((image) => el("div", { class: "row" }, [
+        el("img", { src: `/api/credential/images/${image.id}`, alt: image.name || "图片", class: "thumb" }),
+        el("span", {}, [image.name || "图片"]),
+        el("button", { class: "btn", type: "button", onclick: () => deleteCredentialImage(image.id) }, ["移除图片"]),
+      ])),
+    ]));
+  });
+}
+
+function recordEditor(section, form) {
+  const inputs = {};
+  const fields = (section.fields || []).map((item) => {
+    const input = credentialInput(item, form.values?.[item.id]);
+    if (item.multiline) input.value = form.values?.[item.id] || "";
+    inputs[item.id] = input;
+    return field(item.label, input);
+  });
+  const file = el("input", { type: "file", accept: (state.credential?.image_suffixes || []).join(",") });
+  return el("div", { class: "card col" }, [
+    el("strong", {}, [form.id ? "编辑" : "新增"]),
+    ...fields,
+    section.images && form.id ? el("div", { class: "row" }, [
+      file,
+      el("button", { class: "btn", type: "button", onclick: () => uploadCredentialImage(section.id, form.id, file) }, ["上传图片"]),
+    ]) : null,
+    section.images && !form.id ? el("p", { class: "muted" }, ["先保存，再上传图片。"]) : null,
+    el("div", { class: "row" }, [
+      el("button", { class: "btn primary", type: "button", onclick: () => saveCredentialRecord(section, form, inputs) }, ["保存"]),
+      el("button", { class: "btn", type: "button", onclick: () => { state.recordForm = null; render(); } }, ["取消"]),
+    ]),
+  ].filter(Boolean));
+}
+
+async function saveCredentialRecord(section, form, inputs) {
+  const payload = {};
+  Object.entries(inputs).forEach(([key, input]) => { payload[key] = input.value; });
+  const path = form.id
+    ? `/api/credential/${section.id}/records/${form.id}`
+    : `/api/credential/${section.id}/records`;
+  try {
+    state.credential = await api(path, {
+      method: form.id ? "PUT" : "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ values: payload }),
+    });
+    state.recordForm = null;
+    state.message = "已保存";
+    state.error = "";
+  } catch (err) {
+    state.error = err.message;
+  }
+  render();
+}
+
+async function deleteCredentialRecord(sectionId, recordId) {
+  if (!window.confirm("确定删除这条资料？图片会一起删掉。")) return;
+  try {
+    state.credential = await api(`/api/credential/${sectionId}/records/${recordId}`, { method: "DELETE" });
+    if (state.recordForm?.id === recordId) state.recordForm = null;
+    state.error = "";
+  } catch (err) {
+    state.error = err.message;
+  }
+  render();
+}
+
+async function uploadCredentialImage(sectionId, recordId, input) {
+  const file = input.files && input.files[0];
+  if (!file) {
+    state.error = "请先选择图片";
+    render();
+    return;
+  }
+  const form = new FormData();
+  form.append("file", file);
+  try {
+    state.credential = await api(`/api/credential/${sectionId}/records/${recordId}/images`, { method: "POST", body: form });
+    state.message = "图片已上传";
+    state.error = "";
+  } catch (err) {
+    state.error = err.message;
+  }
+  render();
+}
+
+async function deleteCredentialImage(imageId) {
+  try {
+    state.credential = await api(`/api/credential/images/${imageId}`, { method: "DELETE" });
+    state.error = "";
+  } catch (err) {
+    state.error = err.message;
+  }
+  render();
 }
 
 function renderDuplicate(main) {
@@ -1446,8 +1640,14 @@ function bindSideLinks() {
     }
     render();
   };
-  document.getElementById("open-bidder").onclick = () => {
+  document.getElementById("open-bidder").onclick = async () => {
     state.panel = "bidder";
+    state.error = "";
+    try {
+      state.credential = await api("/api/credential");
+    } catch (err) {
+      state.error = err.message;
+    }
     render();
   };
   document.getElementById("open-duplicate").onclick = async () => {

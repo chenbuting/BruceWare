@@ -131,8 +131,61 @@ def bidder_fields() -> list[dict[str, str]]:
         field_id = str(item.get("id") or "").strip()
         if not field_id:
             continue
-        fields.append({"id": field_id, "label": str(item.get("label") or field_id)})
+        fields.append(
+            {
+                "id": field_id,
+                "label": str(item.get("label") or field_id),
+                "multiline": bool(item.get("multiline")),
+            }
+        )
     return fields
+
+
+def credential_options() -> dict[str, Any]:
+    """资信库分类。基本信息沿用投标人字段，再加配置里的其余项。"""
+
+    raw = _load(CONFIG_DIR / "credential.yaml")
+    sections = []
+    for item in raw.get("sections") or []:
+        if not isinstance(item, dict):
+            continue
+        section_id = str(item.get("id") or "").strip()
+        if not section_id:
+            continue
+        fields = bidder_fields() if item.get("include_bidder") else []
+        fields = fields + _field_rows(item.get("fields"))
+        sections.append(
+            {
+                "id": section_id,
+                "label": str(item.get("label") or section_id),
+                "kind": str(item.get("kind") or "fields"),
+                "hint": str(item.get("hint") or ""),
+                "images": bool(item.get("images")),
+                "fields": fields,
+            }
+        )
+    return {
+        "sections": sections,
+        "image_suffixes": [str(item).lower() for item in raw.get("image_suffixes") or []],
+    }
+
+
+def _field_rows(raw: Any) -> list[dict[str, Any]]:
+    found = []
+    for item in raw or []:
+        if not isinstance(item, dict):
+            continue
+        field_id = str(item.get("id") or "").strip()
+        if not field_id:
+            continue
+        found.append(
+            {
+                "id": field_id,
+                "label": str(item.get("label") or field_id),
+                "multiline": bool(item.get("multiline")),
+            }
+        )
+    return found
 
 
 def _outline_config() -> dict[str, Any]:

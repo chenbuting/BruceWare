@@ -272,12 +272,17 @@ def load_bidder() -> dict[str, str]:
 
 
 def save_bidder(incoming: dict[str, Any]) -> dict[str, str]:
-    values = {}
+    """保存投标人字段。资信库里的记录和图片不会被清掉。"""
+
+    path = data_path("bidder_file")
+    stored = load_json(path)
+    values = stored.get("values") if isinstance(stored.get("values"), dict) else {}
     raw = incoming.get("values") if isinstance(incoming.get("values"), dict) else incoming
     for field in bidder_fields():
         values[field["id"]] = str(raw.get(field["id"]) or "").strip()
-    save_json(data_path("bidder_file"), {"values": values})
-    return values
+    stored["values"] = values
+    save_json(path, stored)
+    return {field["id"]: values[field["id"]] for field in bidder_fields()}
 
 
 def read_file_text(project_id: str, file_id: str) -> dict[str, str]:

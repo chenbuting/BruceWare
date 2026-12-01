@@ -29,6 +29,7 @@ pdf_suffixes: [".pdf"]
 data_dir: data
 settings_file: data/settings.json
 bidder_file: data/bidder.json
+credential_dir: data/credential
 projects_dir: data/projects
 duplicate_dir: data/duplicate
 reject_dir: data/reject

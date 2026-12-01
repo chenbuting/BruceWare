@@ -83,6 +83,7 @@ pre {
 .tree-row input, .tree-row select { width: auto; }
 .tree-row input { flex: 1; min-width: 120px; }
 .tree-row select { width: 108px; }
+.thumb { width: 72px; height: 72px; object-fit: contain; background: #f6f3ee; border: 1px solid #e4ddd2; }
 @media (max-width: 800px) {
   .layout { grid-template-columns: 1fr; }
   .side { border-right: 0; border-bottom: 1px solid #e4ddd2; }
