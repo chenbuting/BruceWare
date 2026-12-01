@@ -6,5 +6,8 @@
 只输出 JSON：
 {"items":[{"label":"项目名称","value":""},{"label":"项目编号","value":""}]}
 
+参考知识库：
+{{knowledge}}
+
 解析结果：
 {{parse}}

@@ -9,9 +9,9 @@ from typing import Any
 
 from docx import Document
 from docx.oxml.ns import qn
-from docx.shared import Pt
+from docx.shared import Cm, Mm, Pt
 
-from app.catalog import anonymous_attr, content_modes, export_style, outline_attrs, read_prompt
+from app.catalog import anonymous_attr, content_modes, outline_attrs, read_prompt
 from app.config import fill_prompt, phrase
 from app.llm import complete
 from app import store
@@ -128,6 +128,7 @@ def _outline(project_id: str) -> None:
             content_mode_ids=_ids(content_modes()),
             source_rule=_source_rule(project, "outline_rule"),
             source=_source_text(project),
+            knowledge=_knowledge(project),
         )
         nodes = _normalize_nodes(_load_json_text(complete(prompt)))
         if not nodes:
@@ -159,7 +160,12 @@ def start_facts(project_id: str) -> dict[str, Any]:
 
 def _facts(project_id: str) -> None:
     try:
-        prompt = fill_prompt(read_prompt("facts"), parse=_parse_blob(project_id))
+        project = store.get_project(project_id)
+        prompt = fill_prompt(
+            read_prompt("facts"),
+            parse=_parse_blob(project_id),
+            knowledge=_knowledge(project),
+        )
         raw = _load_json_text(complete(prompt))
         items = _normalize_facts(raw.get("items") if isinstance(raw, dict) else [])
         if not items:
@@ -294,6 +300,15 @@ def _write_node(project: dict[str, Any], node: dict[str, Any]) -> None:
             content = ""
             status = "error"
             error = str(exc)
+    figure: dict[str, str] = {}
+    if status == "success" and (mode is None or mode.get("generate")):
+        from app.figure import build_figure
+
+        figure = build_figure(project, node, content) or {}
+    else:
+        path = store.figure_path(str(project["id"]), str(node["id"]))
+        if path.is_file():
+            path.unlink()
     store.save_draft(
         str(project["id"]),
         {
@@ -302,6 +317,7 @@ def _write_node(project: dict[str, Any], node: dict[str, Any]) -> None:
             "content": content,
             "status": status,
             "error": error,
+            "figure": figure,
         },
     )
 
@@ -321,7 +337,21 @@ def _section_prompt(project: dict[str, Any], node: dict[str, Any]) -> str:
         parse=_parse_blob(str(project["id"])),
         source_rule=_source_rule(project, "section_rule"),
         source=_source_text(project),
+        knowledge=_knowledge(project),
+        figure_rule=_figure_rule(project),
     )
+
+
+def _knowledge(project: dict[str, Any]) -> str:
+    from app.library import bundle
+
+    return bundle(project.get("knowledge_ids") or [])
+
+
+def _figure_rule(project: dict[str, Any]) -> str:
+    from app.figure import rule_for
+
+    return rule_for(project)
 
 
 def _source_rule(project: dict[str, Any], key: str) -> str:
@@ -371,20 +401,26 @@ def _find_node(nodes: list[dict[str, Any]], node_id: str) -> dict[str, Any] | No
 
 
 def export_docx(project_id: str):
-    """按目录和已写正文生成 Word。版式来自 config/export.yaml。"""
+    """按目录、正文和配图生成 Word。版式用这份标书选中的模板。"""
+
+    from app.figure import options as figure_options
+    from app.templates import resolve
 
     nodes = store.load_outline(project_id)
     if not nodes:
         raise ValueError("还没有目录")
     drafts = {item["id"]: item for item in store.list_drafts(project_id)}
-    style = export_style()
+    project = store.get_project(project_id)
+    style = resolve(str(project.get("template_id") or ""))
     document = Document()
     font_name = str(style.get("font_name") or "")
     body_size = int(style.get("body_size_pt") or 12)
     heading_sizes = [int(item) for item in style.get("heading_sizes_pt") or []]
     _apply_font(document.styles["Normal"], font_name, body_size)
-    project = store.get_project(project_id)
+    _apply_page(document, style)
     document.add_heading(str(project.get("name") or "标书"), 0)
+    caption = str(figure_options().get("caption_prefix") or "图")
+    side = str(project.get("figure_layout") or "") == "side"
 
     def walk(items: list[dict[str, Any]], depth: int) -> None:
         for node in items:
@@ -397,17 +433,84 @@ def export_docx(project_id: str):
             if children:
                 walk(children, depth + 1)
                 continue
-            draft = drafts.get(node.get("id"))
+            draft = drafts.get(node.get("id")) or {}
             text = str(draft.get("content") or "").strip() if draft else "这一节还没写。"
-            paragraph = document.add_paragraph(text)
-            for run in paragraph.runs:
-                _set_run_font(run, font_name, body_size)
+            image = _figure_file(project_id, draft)
+            if side and image is not None:
+                _add_side(document, text, image, draft, style, font_name, body_size, caption)
+            else:
+                paragraph = document.add_paragraph(text)
+                for run in paragraph.runs:
+                    _set_run_font(run, font_name, body_size)
+                _add_figure(document, image, draft, style, font_name, body_size, caption)
 
     walk(nodes, 1)
     path = store.export_path(project_id, str(style.get("file_name") or "标书.docx"))
     path.parent.mkdir(parents=True, exist_ok=True)
     document.save(path)
     return path
+
+
+def _apply_page(document: Document, style: dict[str, Any]) -> None:
+    section = document.sections[0]
+    section.page_width = Mm(int(style.get("page_width_mm") or 210))
+    section.page_height = Mm(int(style.get("page_height_mm") or 297))
+    margin = Mm(int(style.get("margin_mm") or 25))
+    section.left_margin = margin
+    section.right_margin = margin
+    section.top_margin = margin
+    section.bottom_margin = margin
+    header = str(style.get("header") or "").strip()
+    footer = str(style.get("footer") or "").strip()
+    if header:
+        section.header.paragraphs[0].text = header
+    if footer:
+        section.footer.paragraphs[0].text = footer
+
+
+def _figure_file(project_id: str, draft: dict[str, Any]):
+    figure = draft.get("figure") if isinstance(draft.get("figure"), dict) else {}
+    name = str(figure.get("file") or "")
+    if not name:
+        return None
+    path = store.figure_path(project_id, str(draft.get("id") or ""))
+    return path if path.is_file() else None
+
+
+def _add_figure(document, image, draft: dict[str, Any], style: dict[str, Any], font_name: str, size: int, caption: str) -> None:
+    figure = draft.get("figure") if isinstance(draft.get("figure"), dict) else {}
+    if image is not None:
+        paragraph = document.add_paragraph()
+        run = paragraph.add_run()
+        run.add_picture(str(image), width=Cm(int(style.get("image_width_cm") or 14)))
+        _caption(document, figure, font_name, size, caption)
+        return
+    error = str(figure.get("error") or "").strip()
+    if error:
+        paragraph = document.add_paragraph(error)
+        for run in paragraph.runs:
+            _set_run_font(run, font_name, size)
+
+
+def _add_side(document, text: str, image, draft: dict[str, Any], style: dict[str, Any], font_name: str, size: int, caption: str) -> None:
+    table = document.add_table(rows=1, cols=2)
+    left = table.cell(0, 0).paragraphs[0]
+    run = left.add_run(text)
+    _set_run_font(run, font_name, size)
+    right = table.cell(0, 1).paragraphs[0]
+    picture = right.add_run()
+    picture.add_picture(str(image), width=Cm(int(style.get("side_image_width_cm") or 6)))
+    figure = draft.get("figure") if isinstance(draft.get("figure"), dict) else {}
+    _caption(document, figure, font_name, size, caption)
+
+
+def _caption(document, figure: dict[str, Any], font_name: str, size: int, caption: str) -> None:
+    title = str(figure.get("title") or "").strip()
+    if not title:
+        return
+    paragraph = document.add_paragraph(f"{caption} {title}")
+    for run in paragraph.runs:
+        _set_run_font(run, font_name, size)
 
 
 def _apply_font(style, font_name: str, size: int) -> None:

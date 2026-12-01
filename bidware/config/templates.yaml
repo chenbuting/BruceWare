@@ -1,0 +1,55 @@
+# 导出 Word 的版式。系统模板只可查看和复制。
+
+note: 系统模板可以查看、复制，不能直接改。复制成我的模板后，才能改字体、页边距和页眉页脚。
+default_id: standard
+
+pages:
+  - id: a4
+    label: A4
+    width_mm: 210
+    height_mm: 297
+  - id: a3
+    label: A3
+    width_mm: 297
+    height_mm: 420
+
+presets:
+  - id: standard
+    label: 标准投标简版
+    page: a4
+    landscape: false
+    margin_mm: 25
+    font_name: 宋体
+    body_size_pt: 12
+    heading_sizes_pt: [18, 16, 14]
+    header: ""
+    footer: ""
+    file_name: 标书.docx
+    image_width_cm: 14
+    side_image_width_cm: 6
+  - id: a4-figure
+    label: A4 图文版
+    page: a4
+    landscape: false
+    margin_mm: 20
+    font_name: 宋体
+    body_size_pt: 12
+    heading_sizes_pt: [16, 14, 12]
+    header: ""
+    footer: ""
+    file_name: 标书.docx
+    image_width_cm: 14
+    side_image_width_cm: 6.5
+  - id: a3-landscape
+    label: A3 横版图文
+    page: a3
+    landscape: true
+    margin_mm: 18
+    font_name: 宋体
+    body_size_pt: 12
+    heading_sizes_pt: [18, 16, 14]
+    header: ""
+    footer: ""
+    file_name: 标书.docx
+    image_width_cm: 16
+    side_image_width_cm: 8

@@ -11,7 +11,10 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 
 from app.catalog import bidder_fields, content_modes, flow_steps, mode_by_id, modes, outline_attrs, parse_items, public_item, writing_options
 from app.compose import export_docx, pause_draft, rewrite_draft, save_facts, save_outline, start_draft, start_facts, start_outline
-from app.config import app_config, model_public, phrase, public_base, save_model_settings
+from app.config import app_config, image_public, model_public, phrase, public_base, save_image_settings, save_model_settings
+from app.figure import public_options as figure_options
+from app.library import add_document, create_folder, delete_document, delete_folder, public_library as document_library, public_text, search as search_library
+from app.templates import copy_template, delete_template, public_templates, save_template
 from app.duplicate import add_file as add_duplicate_file
 from app.duplicate import export_csv, public_check, remove_file as remove_duplicate_file, start_check
 from app.credential import add_image, delete_image, delete_record, image_file, public_library, save_record, save_values, save_watermark
@@ -47,6 +50,8 @@ def meta():
             "bidder_fields": bidder_fields(),
             "steps": flow_steps(),
             "writing": writing_options(),
+            "figure": figure_options(),
+            "templates": public_templates(),
             "outline_attrs": outline_attrs(),
             "content_modes": [
                 {"id": item["id"], "label": item["label"]} for item in content_modes()
@@ -81,6 +86,131 @@ def test_model():
     except ValueError as exc:
         return fail(str(exc))
     return ok({"reply": reply[:200]})
+
+
+@router.get("/settings/image")
+def get_image():
+    return ok(image_public())
+
+
+@router.post("/settings/image")
+def put_image(body: dict[str, Any]):
+    try:
+        return ok(save_image_settings(body))
+    except ValueError as exc:
+        return fail(str(exc))
+
+
+@router.post("/settings/image/test")
+def test_image():
+    """真正请求一次生图，用来确认生图配置能通。"""
+
+    from app.figure import fetch_image
+
+    try:
+        fetch_image("一个浅灰色方块，白色背景")
+    except ValueError as exc:
+        return fail(str(exc))
+    return ok({"ok": True})
+
+
+@router.get("/library")
+def get_library():
+    """文档知识库的文件夹和文档列表。"""
+
+    return ok(document_library())
+
+
+@router.post("/library/folders")
+def post_folder(body: dict[str, Any]):
+    try:
+        return ok(create_folder(str(body.get("name") or "")))
+    except ValueError as exc:
+        return fail(str(exc))
+
+
+@router.delete("/library/folders/{folder_id}")
+def remove_folder(folder_id: str):
+    try:
+        return ok(delete_folder(folder_id))
+    except KeyError as exc:
+        return fail(str(exc), 404)
+    except ValueError as exc:
+        return fail(str(exc))
+
+
+@router.post("/library/docs")
+async def post_library_doc(folder_id: str = Form(""), file: UploadFile = File(...)):
+    name = (file.filename or "").strip()
+    suffix = ""
+    if "." in name:
+        suffix = "." + name.rsplit(".", 1)[-1].lower()
+    if suffix not in allowed_suffixes():
+        return fail("只能上传：" + "、".join(allowed_suffixes()))
+    raw = await file.read()
+    limit = store.upload_limit_bytes()
+    if limit and len(raw) > limit:
+        return fail(f"文件超过 {app_config().get('max_upload_mb')} MB")
+    try:
+        return ok(add_document(folder_id, name, raw))
+    except ValueError as exc:
+        return fail(str(exc))
+
+
+@router.delete("/library/docs/{doc_id}")
+def remove_library_doc(doc_id: str):
+    try:
+        return ok(delete_document(doc_id))
+    except KeyError as exc:
+        return fail(str(exc), 404)
+
+
+@router.get("/library/docs/{doc_id}")
+def library_doc(doc_id: str):
+    try:
+        return ok(public_text(doc_id))
+    except KeyError as exc:
+        return fail(str(exc), 404)
+
+
+@router.get("/library/search")
+def library_search(q: str = ""):
+    return ok(search_library(q))
+
+
+@router.get("/templates")
+def get_templates():
+    return ok(public_templates())
+
+
+@router.post("/templates/copy")
+def post_template_copy(body: dict[str, Any]):
+    try:
+        return ok(copy_template(str(body.get("id") or ""), str(body.get("label") or "")))
+    except KeyError as exc:
+        return fail(str(exc), 404)
+    except ValueError as exc:
+        return fail(str(exc))
+
+
+@router.put("/templates/{template_id}")
+def put_template(template_id: str, body: dict[str, Any]):
+    try:
+        return ok(save_template(template_id, body))
+    except KeyError as exc:
+        return fail(str(exc), 404)
+    except ValueError as exc:
+        return fail(str(exc))
+
+
+@router.delete("/templates/{template_id}")
+def remove_template(template_id: str):
+    try:
+        return ok(delete_template(template_id))
+    except KeyError as exc:
+        return fail(str(exc), 404)
+    except ValueError as exc:
+        return fail(str(exc))
 
 
 @router.get("/bidder")
@@ -417,6 +547,20 @@ def download_export(project_id: str):
     except ValueError as exc:
         return fail(str(exc))
     return FileResponse(path, filename=path.name)
+
+
+@router.get("/projects/{project_id}/figures/{node_id}")
+def project_figure(project_id: str, node_id: str):
+    try:
+        store.get_project(project_id)
+        path = store.figure_path(project_id, node_id)
+    except KeyError as exc:
+        return fail(str(exc), 404)
+    except ValueError as exc:
+        return fail(str(exc))
+    if not path.is_file():
+        return fail("没有这张图", 404)
+    return FileResponse(path)
 
 
 @router.get("/duplicate")

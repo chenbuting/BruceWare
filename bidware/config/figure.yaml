@@ -1,0 +1,46 @@
+# 正文配图。失败只记在这一节上，不丢掉已经写好的正文。
+
+note: 配图失败不会丢掉正文。重新生成这一节才会重新配图。
+ratio_note: 0 表示不配图，100 表示符合条件的节都尝试配一张。不适合配图时模型可以跳过。
+image_note: Mermaid 流程图和表格图在本机画出，不用生图模型。只有 AI 生图才用下面的地址和密钥。
+off_rule: 这一节不配图。正文不要输出图片、Mermaid 或表格代码。
+on_rule: 系统可能在本节后面配一张{{mode}}，位置是{{layout}}。正文可以稍微呼应，但不要输出图片、Mermaid 或表格代码。
+default_mode: none
+default_layout: after
+default_ratio: 0
+allow_content_modes: [ai]
+allow_attrs: [tech, general]
+content_chars: 4000
+caption_prefix: 图
+
+modes:
+  - id: none
+    label: 不配图
+  - id: mermaid
+    label: Mermaid 流程图
+  - id: html
+    label: 表格图
+  - id: ai
+    label: AI 生图
+
+layouts:
+  - id: after
+    label: 图在段落后
+  - id: side
+    label: 左文右图
+
+image:
+  path: /images/generations
+  size: "1024x1024"
+  timeout_seconds: 180
+
+draw:
+  width: 960
+  height: 540
+  max_nodes: 6
+  max_rows: 8
+  max_cols: 4
+  font_files:
+    - C:/Windows/Fonts/msyh.ttc
+    - C:/Windows/Fonts/simsun.ttc
+    - C:/Windows/Fonts/simhei.ttf

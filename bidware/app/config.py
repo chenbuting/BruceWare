@@ -187,3 +187,49 @@ def save_model_settings(incoming: dict[str, Any]) -> dict[str, Any]:
     }
     save_json(path, stored)
     return model_public()
+
+
+def image_settings() -> dict[str, Any]:
+    """生图配置。尺寸和路径来自 figure.yaml，密钥仍在 settings.json。"""
+
+    defaults = app_config().get("image_defaults") or {}
+    if not isinstance(defaults, dict):
+        defaults = {}
+    figure = _read_yaml(CONFIG_DIR / "figure.yaml")
+    image = figure.get("image") if isinstance(figure.get("image"), dict) else {}
+    stored = load_json(data_path("settings_file"))
+    model = stored.get("image") if isinstance(stored.get("image"), dict) else {}
+    return {
+        "base_url": str(model.get("base_url") if "base_url" in model else defaults.get("base_url") or "").strip(),
+        "api_key": str(model.get("api_key") or "").strip(),
+        "model": str(model.get("model") if "model" in model else defaults.get("model") or "").strip(),
+        "size": str(image.get("size") or "").strip(),
+        "path": str(image.get("path") or "").strip(),
+        "timeout_seconds": _as_float(image.get("timeout_seconds") or defaults.get("timeout_seconds") or 180, "生图超时"),
+    }
+
+
+def image_public() -> dict[str, Any]:
+    cfg = image_settings()
+    return {
+        "base_url": cfg["base_url"],
+        "model": cfg["model"],
+        "size": cfg["size"],
+        "has_key": bool(cfg["api_key"]),
+    }
+
+
+def save_image_settings(incoming: dict[str, Any]) -> dict[str, Any]:
+    """保存生图模型。密钥留空表示沿用原来的。"""
+
+    current = image_settings()
+    path = data_path("settings_file")
+    stored = load_json(path)
+    key = str(incoming.get("api_key") or "").strip() or current["api_key"]
+    stored["image"] = {
+        "base_url": str(incoming.get("base_url") if "base_url" in incoming else current["base_url"]).strip(),
+        "api_key": key,
+        "model": str(incoming.get("model") if "model" in incoming else current["model"]).strip(),
+    }
+    save_json(path, stored)
+    return image_public()

@@ -78,6 +78,8 @@ pre {
   line-height: 1.7;
 }
 .footer { display: flex; justify-content: space-between; gap: 8px; margin-top: 8px; }
+.scroll { max-height: 240px; overflow: auto; }
+.figure { max-width: 100%; margin-top: 8px; }
 .file-btn.active { background: #f3eee6; }
 .tree-row { display: flex; gap: 6px; align-items: center; margin: 6px 0; }
 .tree-row input, .tree-row select { width: auto; }

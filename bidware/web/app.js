@@ -6,6 +6,12 @@ const state = {
   currentId: "",
   detail: null,
   settings: null,
+  imageSettings: null,
+  library: null,
+  libraryFolder: "",
+  libraryText: "",
+  libraryHits: [],
+  templateEdit: "",
   bidder: null,
   credential: null,
   credentialTab: "",
@@ -73,6 +79,7 @@ async function loadBase() {
   const listed = await api("/api/projects");
   state.projects = listed.items || [];
   state.settings = await api("/api/settings/model");
+  state.library = await api("/api/library");
   state.bidder = await api("/api/bidder");
   if (!state.currentId && state.projects[0]) state.currentId = state.projects[0].id;
 }
@@ -216,6 +223,26 @@ function renderSettingsPanel(main) {
       el("button", { class: "btn", type: "button", onclick: testModel }, ["测试"]),
     ]),
   ]));
+  const image = state.imageSettings || {};
+  const imageUrl = el("input", { type: "text", value: image.base_url || "" });
+  const imageModel = el("input", { type: "text", value: image.model || "" });
+  const imageKey = el("input", { type: "password", placeholder: image.has_key ? "已保存，留空则不改" : "密钥" });
+  main.append(el("div", { class: "card col" }, [
+    el("strong", {}, ["生图模型"]),
+    el("p", { class: "muted" }, [state.meta?.figure?.image_note || ""]),
+    image.size ? el("p", { class: "muted" }, [`图片尺寸：${image.size}`]) : null,
+    field("接口地址", imageUrl),
+    field("模型名", imageModel),
+    field("密钥", imageKey),
+    el("div", { class: "row" }, [
+      el("button", {
+        class: "btn primary",
+        type: "button",
+        onclick: () => saveImage(imageUrl, imageModel, imageKey),
+      }, ["保存"]),
+      el("button", { class: "btn", type: "button", onclick: testImage }, ["测试"]),
+    ]),
+  ].filter(Boolean)));
 }
 
 async function saveModel(baseUrl, model, apiKey, timeout, temperature) {
@@ -246,6 +273,39 @@ async function testModel() {
   try {
     const data = await api("/api/settings/model/test", { method: "POST" });
     state.message = data.reply ? `模型可用：${data.reply}` : "模型可用";
+  } catch (err) {
+    state.message = "";
+    state.error = err.message;
+  }
+  render();
+}
+
+async function saveImage(baseUrl, model, apiKey) {
+  state.error = "";
+  try {
+    state.imageSettings = await api("/api/settings/image", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        base_url: baseUrl.value,
+        model: model.value,
+        api_key: apiKey.value,
+      }),
+    });
+    state.message = "生图模型已保存";
+  } catch (err) {
+    state.error = err.message;
+  }
+  render();
+}
+
+async function testImage() {
+  state.error = "";
+  state.message = "正在测试生图…";
+  render();
+  try {
+    await api("/api/settings/image/test", { method: "POST" });
+    state.message = "生图模型可用";
   } catch (err) {
     state.message = "";
     state.error = err.message;
@@ -962,13 +1022,13 @@ function renderFiles(main, current) {
 }
 
 function renderFlowSettings(main, current) {
-  const mode = el("select");
+  const mode = el("select", { "data-field": "mode" });
   (state.meta?.modes || []).forEach((item) => {
     const option = el("option", { value: item.id }, [item.label]);
     if (item.id === current.mode) option.selected = true;
     mode.append(option);
   });
-  const missing = el("select");
+  const missing = el("select", { "data-field": "missing" });
   (state.meta?.writing?.missing_modes || []).forEach((item) => {
     const option = el("option", { value: item.id }, [item.label]);
     if (item.id === current.missing_mode) option.selected = true;
@@ -981,11 +1041,11 @@ function renderFlowSettings(main, current) {
     const found = (state.meta?.writing?.missing_modes || []).find((item) => item.id === missing.value);
     missingText.textContent = found?.description || "";
   });
-  const wordMin = el("input", { type: "number", value: current.word_min || 0 });
-  const wordMax = el("input", { type: "number", value: current.word_max || 0 });
-  const anonymous = el("input", { type: "checkbox" });
+  const wordMin = el("input", { type: "number", value: current.word_min || 0, "data-field": "min" });
+  const wordMax = el("input", { type: "number", value: current.word_max || 0, "data-field": "max" });
+  const anonymous = el("input", { type: "checkbox", "data-field": "anonymous" });
   anonymous.checked = !!current.anonymous;
-  const source = el("select");
+  const source = el("select", { "data-field": "source" });
   (state.meta?.writing?.source_modes || []).forEach((item) => {
     const option = el("option", { value: item.id }, [item.label]);
     if (item.id === current.source_mode) option.selected = true;
@@ -993,6 +1053,33 @@ function renderFlowSettings(main, current) {
   });
   const sourceInput = el("input", { type: "file", accept: (state.meta?.suffixes || []).join(",") });
   const locked = !!current.source_locked;
+  const figureMode = el("select", { "data-field": "figure-mode" });
+  (state.meta?.figure?.modes || []).forEach((item) => {
+    const option = el("option", { value: item.id }, [item.label]);
+    if (item.id === current.figure_mode) option.selected = true;
+    figureMode.append(option);
+  });
+  const figureLayout = el("select", { "data-field": "figure-layout" });
+  (state.meta?.figure?.layouts || []).forEach((item) => {
+    const option = el("option", { value: item.id }, [item.label]);
+    if (item.id === current.figure_layout) option.selected = true;
+    figureLayout.append(option);
+  });
+  const ratio = el("input", { type: "number", value: current.figure_ratio || 0, "data-field": "ratio" });
+  const template = el("select", { "data-field": "template" });
+  (state.meta?.templates?.items || []).forEach((item) => {
+    const option = el("option", { value: item.id }, [item.preset ? item.label : `${item.label}（我的）`]);
+    if (item.id === current.template_id) option.selected = true;
+    template.append(option);
+  });
+  const pickedIds = new Set(current.knowledge_ids || []);
+  const knowledgeBox = el("div", { class: "scroll col" }, (state.library?.docs || []).map((doc) => {
+    const box = el("input", { type: "checkbox", value: doc.id, "data-field": "knowledge" });
+    box.checked = pickedIds.has(doc.id);
+    const folder = (state.library?.folders || []).find((item) => item.id === doc.folder_id);
+    const name = folder ? `${folder.name} / ${doc.name}` : doc.name;
+    return el("label", { class: "line" }, [box, `${name}（${doc.chars} 字）`]);
+  }));
   main.append(el("div", { class: "card col" }, [
     el("p", { class: "muted" }, [state.meta?.writing?.later_note || ""]),
     field("写法", mode),
@@ -1020,10 +1107,20 @@ function renderFlowSettings(main, current) {
         onclick: () => removeSource(current.id),
       }, ["移除"]),
     ]) : null,
+    el("strong", {}, ["参考知识库"]),
+    el("p", { class: "muted" }, [state.library?.note || ""]),
+    (state.library?.docs || []).length ? knowledgeBox : el("p", { class: "muted" }, ["知识库里还没有文档。"]),
+    field("配图方式", figureMode),
+    field("配图位置", figureLayout),
+    field("配图比例，0 到 100", ratio),
+    el("p", { class: "muted" }, [state.meta?.figure?.note || ""]),
+    el("p", { class: "muted" }, [state.meta?.figure?.ratio_note || ""]),
+    field("导出版式", template),
+    el("p", { class: "muted" }, [state.meta?.templates?.note || ""]),
     el("button", {
       class: "btn primary",
       type: "button",
-      onclick: () => saveFlowSettings(current, mode, missing, wordMin, wordMax, anonymous, source, false),
+      onclick: () => saveFlowSettings(current, false),
     }, ["保存"]),
   ].filter(Boolean)));
   main._flowSettings = { mode, missing, wordMin, wordMax, anonymous, source };
@@ -1059,15 +1156,22 @@ async function removeSource(projectId) {
   render();
 }
 
-async function saveFlowSettings(current, mode, missing, wordMin, wordMax, anonymous, source, quiet) {
+async function saveFlowSettings(current, quiet) {
+  const box = document.querySelector("[data-settings='1']");
+  if (!box) return;
   const payload = {
-    mode: mode.value,
-    missing_mode: missing.value,
-    word_min: Number(wordMin.value || 0),
-    word_max: Number(wordMax.value || 0),
-    anonymous: anonymous.checked,
+    mode: box.querySelector("[data-field='mode']").value,
+    missing_mode: box.querySelector("[data-field='missing']").value,
+    word_min: Number(box.querySelector("[data-field='min']").value || 0),
+    word_max: Number(box.querySelector("[data-field='max']").value || 0),
+    anonymous: box.querySelector("[data-field='anonymous']").checked,
+    source_mode: box.querySelector("[data-field='source']").value,
+    knowledge_ids: [...box.querySelectorAll("[data-field='knowledge']")].filter((item) => item.checked).map((item) => item.value),
+    figure_mode: box.querySelector("[data-field='figure-mode']").value,
+    figure_layout: box.querySelector("[data-field='figure-layout']").value,
+    figure_ratio: Number(box.querySelector("[data-field='ratio']").value || 0),
+    template_id: box.querySelector("[data-field='template']").value,
   };
-  if (source) payload.source_mode = source.value;
   await saveProject(payload);
   if (!quiet) {
     state.message = "生成设置已保存";
@@ -1399,6 +1503,13 @@ function renderDraft(main, current) {
       el("strong", {}, [picked?.title || ""]),
       el("pre", {}, [draft?.content || (draft?.error ? "" : "这一节还没写。")]),
       draft?.error ? el("p", { class: "err" }, [draft.error]) : null,
+      draft?.figure?.error ? el("p", { class: "err" }, [draft.figure.error]) : null,
+      draft?.figure?.file ? el("img", {
+        class: "figure",
+        src: `/api/projects/${current.id}/figures/${picked.id}`,
+        alt: draft.figure.title || "配图",
+      }) : null,
+      draft?.figure?.title ? el("p", { class: "muted" }, [`图 ${draft.figure.title}`]) : null,
       el("button", {
         class: "btn",
         type: "button",
@@ -1479,16 +1590,7 @@ async function goStep(current, stepId) {
   if (step?.view === "settings" && document.querySelector("[data-settings='1']")) {
     const box = document.querySelector("[data-settings='1']");
     try {
-      await saveFlowSettings(
-        current,
-        box.querySelector("[data-field='mode']"),
-        box.querySelector("[data-field='missing']"),
-        box.querySelector("[data-field='min']"),
-        box.querySelector("[data-field='max']"),
-        box.querySelector("[data-field='anonymous']"),
-        box.querySelector("[data-field='source']"),
-        true,
-      );
+      await saveFlowSettings(current, true);
     } catch (err) {
       state.error = err.message;
       render();
@@ -1654,6 +1756,262 @@ async function removeProject(id) {
   render();
 }
 
+function renderLibrary(main) {
+  const library = state.library;
+  if (!library) {
+    main.append(el("p", { class: "muted" }, ["正在读取知识库。"]));
+    return;
+  }
+  const folderName = el("input", { type: "text", placeholder: "文件夹名称" });
+  const folderSelect = el("select");
+  folderSelect.append(el("option", { value: "" }, ["不放进文件夹"]));
+  (library.folders || []).forEach((item) => {
+    const option = el("option", { value: item.id }, [item.name]);
+    if (item.id === state.libraryFolder) option.selected = true;
+    folderSelect.append(option);
+  });
+  const fileInput = el("input", { type: "file", accept: (state.meta?.suffixes || []).join(",") });
+  const keyword = el("input", { type: "text", placeholder: "关键词" });
+  main.append(el("div", { class: "card col" }, [
+    el("strong", {}, ["知识库"]),
+    el("p", { class: "muted" }, [library.note || ""]),
+    el("div", { class: "row" }, [
+      folderName,
+      el("button", { class: "btn", type: "button", onclick: () => createLibraryFolder(folderName) }, ["新建文件夹"]),
+    ]),
+    field("上传到", folderSelect),
+    el("div", { class: "row" }, [
+      fileInput,
+      el("button", { class: "btn primary", type: "button", onclick: () => uploadLibraryDoc(folderSelect, fileInput) }, ["上传文档"]),
+    ]),
+  ]));
+  const docs = library.docs || [];
+  if (!docs.length) {
+    main.append(el("p", { class: "muted" }, ["还没有文档。"]));
+  } else {
+    main.append(el("div", { class: "card" }, docs.map((doc) => {
+      const folder = (library.folders || []).find((item) => item.id === doc.folder_id);
+      return el("div", { class: "row" }, [
+        el("span", {}, [`${folder ? folder.name + " / " : ""}${doc.name}（${doc.chars} 字）`]),
+        el("button", { class: "btn", type: "button", onclick: () => viewLibraryDoc(doc.id) }, ["查看"]),
+        el("button", { class: "btn", type: "button", onclick: () => deleteLibraryDoc(doc.id) }, ["删除"]),
+      ]);
+    })));
+  }
+  (library.folders || []).forEach((item) => {
+    const used = docs.some((doc) => doc.folder_id === item.id);
+    if (used) return;
+    main.append(el("div", { class: "row" }, [
+      el("span", { class: "muted" }, [item.name]),
+      el("button", { class: "btn", type: "button", onclick: () => deleteLibraryFolder(item.id) }, ["删除空文件夹"]),
+    ]));
+  });
+  if (state.libraryText) main.append(el("pre", { class: "preview" }, [state.libraryText]));
+  main.append(el("div", { class: "card col" }, [
+    el("strong", {}, ["全库检索"]),
+    el("p", { class: "muted" }, [library.search_note || ""]),
+    el("div", { class: "row" }, [
+      keyword,
+      el("button", { class: "btn", type: "button", onclick: () => searchLibrary(keyword) }, ["搜索"]),
+    ]),
+    ...(state.libraryHits || []).map((hit) => el("p", {}, [`${hit.name}：${hit.excerpt}`])),
+  ]));
+}
+
+async function createLibraryFolder(input) {
+  try {
+    state.library = await api("/api/library/folders", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: input.value }),
+    });
+    state.message = "文件夹已建好";
+    state.error = "";
+  } catch (err) {
+    state.error = err.message;
+  }
+  render();
+}
+
+async function deleteLibraryFolder(id) {
+  try {
+    state.library = await api(`/api/library/folders/${id}`, { method: "DELETE" });
+    state.message = "文件夹已删除";
+    state.error = "";
+  } catch (err) {
+    state.error = err.message;
+  }
+  render();
+}
+
+async function uploadLibraryDoc(folderSelect, input) {
+  const file = input.files && input.files[0];
+  if (!file) {
+    state.error = "请先选择文档";
+    render();
+    return;
+  }
+  const form = new FormData();
+  form.append("folder_id", folderSelect.value);
+  form.append("file", file);
+  try {
+    state.library = await api("/api/library/docs", { method: "POST", body: form });
+    state.libraryFolder = folderSelect.value;
+    state.message = "文档已放进知识库";
+    state.error = "";
+  } catch (err) {
+    state.error = err.message;
+  }
+  render();
+}
+
+async function viewLibraryDoc(id) {
+  try {
+    const data = await api(`/api/library/docs/${id}`);
+    state.libraryText = data.text || "";
+    state.error = "";
+  } catch (err) {
+    state.error = err.message;
+  }
+  render();
+}
+
+async function deleteLibraryDoc(id) {
+  try {
+    state.library = await api(`/api/library/docs/${id}`, { method: "DELETE" });
+    state.libraryText = "";
+    state.message = "文档已删除";
+    state.error = "";
+  } catch (err) {
+    state.error = err.message;
+  }
+  render();
+}
+
+async function searchLibrary(input) {
+  try {
+    const data = await api(`/api/library/search?q=${encodeURIComponent(input.value || "")}`);
+    state.libraryHits = data.hits || [];
+    state.message = state.libraryHits.length ? `找到 ${state.libraryHits.length} 条` : "没有找到";
+    state.error = "";
+  } catch (err) {
+    state.error = err.message;
+  }
+  render();
+}
+
+function renderTemplates(main) {
+  const pack = state.meta?.templates;
+  if (!pack) {
+    main.append(el("p", { class: "muted" }, ["正在读取模板。"]));
+    return;
+  }
+  main.append(el("div", { class: "card" }, [
+    el("strong", {}, ["模版设置"]),
+    el("p", { class: "muted" }, [pack.note || ""]),
+  ]));
+  (pack.items || []).forEach((item) => {
+    const editing = state.templateEdit === item.id && !item.preset;
+    main.append(el("div", { class: "card col" }, [
+      el("strong", {}, [item.preset ? `${item.label}（系统）` : `${item.label}（我的）`]),
+      el("p", { class: "muted" }, [`${item.font_name}，正文 ${item.body_size_pt} 磅，纸张 ${item.page}${item.landscape ? " 横向" : ""}`]),
+      el("div", { class: "row" }, [
+        el("button", { class: "btn", type: "button", onclick: () => copyTemplate(item) }, ["复制"]),
+        item.preset ? null : el("button", { class: "btn", type: "button", onclick: () => { state.templateEdit = item.id; render(); } }, ["修改"]),
+        item.preset ? null : el("button", { class: "btn", type: "button", onclick: () => deleteTemplate(item.id) }, ["删除"]),
+      ].filter(Boolean)),
+      editing ? templateForm(item) : null,
+    ].filter(Boolean)));
+  });
+}
+
+function templateForm(item) {
+  const label = el("input", { type: "text", value: item.label || "" });
+  const font = el("input", { type: "text", value: item.font_name || "" });
+  const body = el("input", { type: "number", value: item.body_size_pt || 12 });
+  const headings = el("input", { type: "text", value: (item.heading_sizes_pt || []).join(",") });
+  const margin = el("input", { type: "number", value: item.margin_mm || 25 });
+  const header = el("input", { type: "text", value: item.header || "" });
+  const footer = el("input", { type: "text", value: item.footer || "" });
+  const page = el("select");
+  (state.meta?.templates?.pages || []).forEach((paper) => {
+    const option = el("option", { value: paper.id }, [paper.label]);
+    if (paper.id === item.page) option.selected = true;
+    page.append(option);
+  });
+  const landscape = el("input", { type: "checkbox" });
+  landscape.checked = !!item.landscape;
+  return el("div", { class: "col" }, [
+    field("名称", label),
+    field("字体", font),
+    field("正文字号", body),
+    field("标题字号，用逗号分开", headings),
+    field("页边距（毫米）", margin),
+    field("纸张", page),
+    el("label", { class: "line" }, [landscape, "横向"]),
+    field("页眉", header),
+    field("页脚", footer),
+    el("button", {
+      class: "btn primary",
+      type: "button",
+      onclick: () => saveTemplate(item.id, { label, font, body, headings, margin, page, landscape, header, footer }),
+    }, ["保存模板"]),
+  ]);
+}
+
+async function copyTemplate(item) {
+  try {
+    state.meta.templates = await api("/api/templates/copy", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: item.id, label: `${item.label} 副本` }),
+    });
+    state.message = "已复制成我的模板";
+    state.error = "";
+  } catch (err) {
+    state.error = err.message;
+  }
+  render();
+}
+
+async function saveTemplate(id, form) {
+  try {
+    state.meta.templates = await api(`/api/templates/${id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        label: form.label.value,
+        font_name: form.font.value,
+        body_size_pt: Number(form.body.value || 0),
+        heading_sizes_pt: form.headings.value,
+        margin_mm: Number(form.margin.value || 0),
+        page: form.page.value,
+        landscape: form.landscape.checked,
+        header: form.header.value,
+        footer: form.footer.value,
+      }),
+    });
+    state.templateEdit = "";
+    state.message = "模板已保存";
+    state.error = "";
+  } catch (err) {
+    state.error = err.message;
+  }
+  render();
+}
+
+async function deleteTemplate(id) {
+  try {
+    state.meta.templates = await api(`/api/templates/${id}`, { method: "DELETE" });
+    if (state.templateEdit === id) state.templateEdit = "";
+    state.message = "模板已删除";
+    state.error = "";
+  } catch (err) {
+    state.error = err.message;
+  }
+  render();
+}
+
 function render() {
   renderNew();
   renderList();
@@ -1673,6 +2031,8 @@ function render() {
   if (state.message) main.append(el("p", { class: "ok" }, [state.message]));
   if (state.panel === "model") renderSettingsPanel(main);
   else if (state.panel === "bidder") renderBidder(main);
+  else if (state.panel === "library") renderLibrary(main);
+  else if (state.panel === "template") renderTemplates(main);
   else if (state.panel === "duplicate") renderDuplicate(main);
   else if (state.panel === "reject") renderReject(main);
   else renderFlow(main);
@@ -1685,8 +2045,12 @@ function render() {
     if (selects[0]) selects[0].dataset.field = "mode";
     if (selects[1]) selects[1].dataset.field = "missing";
     if (selects[2]) selects[2].dataset.field = "source";
+    if (selects[3]) selects[3].dataset.field = "figure-mode";
+    if (selects[4]) selects[4].dataset.field = "figure-layout";
+    if (selects[5]) selects[5].dataset.field = "template";
     if (numbers[0]) numbers[0].dataset.field = "min";
     if (numbers[1]) numbers[1].dataset.field = "max";
+    if (numbers[2]) numbers[2].dataset.field = "ratio";
     if (box) box.dataset.field = "anonymous";
   }
 }
@@ -1696,6 +2060,29 @@ function bindSideLinks() {
     state.panel = "model";
     try {
       state.settings = await api("/api/settings/model");
+      state.imageSettings = await api("/api/settings/image");
+    } catch (err) {
+      state.error = err.message;
+    }
+    render();
+  };
+  document.getElementById("open-library").onclick = async () => {
+    state.panel = "library";
+    state.message = "";
+    state.error = "";
+    try {
+      state.library = await api("/api/library");
+    } catch (err) {
+      state.error = err.message;
+    }
+    render();
+  };
+  document.getElementById("open-template").onclick = async () => {
+    state.panel = "template";
+    state.message = "";
+    state.error = "";
+    try {
+      state.meta.templates = await api("/api/templates");
     } catch (err) {
       state.error = err.message;
     }
@@ -1733,6 +2120,7 @@ function bindSideLinks() {
   };
   document.getElementById("open-flow").onclick = () => {
     state.panel = "flow";
+    state.message = "";
     render();
   };
 }

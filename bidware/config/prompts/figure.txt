@@ -1,0 +1,11 @@
+任务：为这一节准备配图。方式：{{figure_mode}}
+
+只输出 JSON，不要输出其他内容。
+这一节不适合配图时输出 {"skip": true}。
+流程图输出 {"skip": false, "title": "图片标题", "mermaid": "flowchart TD\nA[准备] --> B[实施]"}
+表格图输出 {"skip": false, "title": "图片标题", "rows": [["项目", "说明"], ["工期", "按招标要求"]]}
+AI 生图输出 {"skip": false, "title": "图片标题", "prompt": "适合投标文件的中文画面描述，不要公司名、报价和印章"}
+
+节标题：{{title}}
+正文：
+{{content}}

@@ -30,6 +30,8 @@ data_dir: data
 settings_file: data/settings.json
 bidder_file: data/bidder.json
 credential_dir: data/credential
+library_dir: data/library
+templates_file: data/templates.json
 projects_dir: data/projects
 duplicate_dir: data/duplicate
 reject_dir: data/reject
@@ -42,3 +44,9 @@ model_defaults:
   timeout_seconds: 120
   temperature: 0.2
   chat_path: /chat/completions
+
+# 生图地址和模型名。尺寸、接口路径以 figure.yaml 为准。
+image_defaults:
+  base_url: ""
+  model: ""
+  timeout_seconds: 180

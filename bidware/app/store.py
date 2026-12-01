@@ -73,6 +73,11 @@ def public_project(data: dict[str, Any]) -> dict[str, Any]:
         "source_mode": str(data.get("source_mode") or _default_source()),
         "source": _public_source(data.get("source")),
         "source_locked": _source_locked(str(data.get("id") or ""), data),
+        "knowledge_ids": [str(item) for item in data.get("knowledge_ids") or []],
+        "figure_mode": str(data.get("figure_mode") or _default_figure("mode")),
+        "figure_layout": str(data.get("figure_layout") or _default_figure("layout")),
+        "figure_ratio": _as_int(data.get("figure_ratio")),
+        "template_id": str(data.get("template_id") or _default_template()),
         "created_at": data.get("created_at") or "",
         "updated_at": data.get("updated_at") or "",
         "files": data.get("files") or [],
@@ -114,6 +119,11 @@ def create_project(name: str, mode_id: str) -> dict[str, Any]:
         "word_max": 0,
         "source_mode": _default_source(),
         "source": {},
+        "knowledge_ids": [],
+        "figure_mode": _default_figure("mode"),
+        "figure_layout": _default_figure("layout"),
+        "figure_ratio": _default_figure("ratio"),
+        "template_id": _default_template(),
         "created_at": now_text(),
         "updated_at": now_text(),
         "files": [],
@@ -161,6 +171,41 @@ def update_project(project_id: str, incoming: dict[str, Any]) -> dict[str, Any]:
         if mode_id not in known:
             raise ValueError("请选择旧方案怎么用")
         data["source_mode"] = mode_id
+    if "knowledge_ids" in incoming:
+        from app.library import known_ids
+
+        raw_ids = incoming.get("knowledge_ids") or []
+        if not isinstance(raw_ids, list):
+            raise ValueError("请选择知识库文档")
+        allowed = known_ids()
+        data["knowledge_ids"] = [str(item) for item in raw_ids if str(item) in allowed]
+    if "figure_mode" in incoming or "figure_layout" in incoming or "figure_ratio" in incoming:
+        from app.figure import options as figure_options
+
+        found = figure_options()
+        if "figure_mode" in incoming:
+            mode_id = str(incoming.get("figure_mode") or "")
+            if mode_id not in {item["id"] for item in found["modes"]}:
+                raise ValueError("请选择配图方式")
+            data["figure_mode"] = mode_id
+        if "figure_layout" in incoming:
+            layout_id = str(incoming.get("figure_layout") or "")
+            if layout_id not in {item["id"] for item in found["layouts"]}:
+                raise ValueError("请选择配图位置")
+            data["figure_layout"] = layout_id
+        if "figure_ratio" in incoming:
+            ratio = _positive_int(incoming.get("figure_ratio"), "配图比例")
+            if ratio > 100:
+                raise ValueError("配图比例请填 0 到 100")
+            data["figure_ratio"] = ratio
+    if "template_id" in incoming:
+        from app.templates import public_templates
+
+        template_id = str(incoming.get("template_id") or "")
+        known = {item["id"] for item in public_templates()["items"]}
+        if template_id not in known:
+            raise ValueError("请选择导出版式")
+        data["template_id"] = template_id
     save_project(data)
     return data
 
@@ -256,6 +301,23 @@ def _source_locked(project_id: str, data: dict[str, Any]) -> bool:
 def _default_source() -> str:
     modes = writing_options()["source_modes"]
     return str(modes[0]["id"]) if modes else ""
+
+
+def _default_figure(key: str) -> str | int:
+    from app.figure import options as figure_options
+
+    found = figure_options()
+    if key == "layout":
+        return str(found.get("default_layout") or "")
+    if key == "ratio":
+        return int(found.get("default_ratio") or 0)
+    return str(found.get("default_mode") or "")
+
+
+def _default_template() -> str:
+    from app.templates import default_id
+
+    return default_id()
 
 
 def delete_file(project_id: str, file_id: str) -> None:
@@ -468,10 +530,23 @@ def save_draft(project_id: str, draft: dict[str, Any]) -> None:
 
 def clear_drafts(project_id: str) -> None:
     folder = _project_dir(project_id) / "drafts"
-    if not folder.is_dir():
-        return
-    for path in folder.glob("*.json"):
-        path.unlink(missing_ok=True)
+    if folder.is_dir():
+        for path in folder.glob("*.json"):
+            path.unlink(missing_ok=True)
+    figures = _project_dir(project_id) / "figures"
+    if figures.is_dir():
+        for path in figures.glob("*"):
+            if path.is_file():
+                path.unlink(missing_ok=True)
+
+
+def figure_path(project_id: str, node_id: str) -> Path:
+    """某一节配图的文件位置。"""
+
+    safe = Path(str(node_id)).name
+    if not safe or safe in {".", ".."}:
+        raise ValueError("没有这一节")
+    return _project_dir(project_id) / "figures" / f"{safe}.png"
 
 
 def walk_leaves(nodes: list[dict[str, Any]]) -> list[tuple[dict[str, Any], int]]:
