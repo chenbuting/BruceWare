@@ -252,6 +252,42 @@ async def post_file(project_id: str, file: UploadFile = File(...)):
     return ok(record)
 
 
+@router.post("/projects/{project_id}/source")
+async def post_source(project_id: str, file: UploadFile = File(...)):
+    """上传旧方案。不改已经生成的目录和正文。"""
+
+    name = (file.filename or "").strip()
+    suffix = ""
+    if "." in name:
+        suffix = "." + name.rsplit(".", 1)[-1].lower()
+    if suffix not in allowed_suffixes():
+        return fail("只能上传：" + "、".join(allowed_suffixes()))
+    raw = await file.read()
+    limit = store.upload_limit_bytes()
+    if limit and len(raw) > limit:
+        return fail(f"文件超过 {app_config().get('max_upload_mb')} MB")
+    try:
+        store.get_project(project_id)
+        text = extract_text(name, raw)
+        return ok(store.add_source(project_id, name, raw, text))
+    except KeyError as exc:
+        return fail(str(exc), 404)
+    except (ExtractError, ValueError) as exc:
+        return fail(str(exc))
+    except Exception as exc:
+        return fail(str(exc) or phrase("no_text"))
+
+
+@router.delete("/projects/{project_id}/source")
+def delete_source(project_id: str):
+    try:
+        return ok(store.remove_source(project_id))
+    except KeyError as exc:
+        return fail(str(exc), 404)
+    except ValueError as exc:
+        return fail(str(exc))
+
+
 @router.get("/projects/{project_id}/files/{file_id}/text")
 def file_text(project_id: str, file_id: str):
     try:

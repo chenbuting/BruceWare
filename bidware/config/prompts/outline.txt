@@ -7,6 +7,10 @@
 每一节的写法 id 只能从这些里选：{{content_mode_ids}}
 技术正文用 ai。报价、人员、业绩、偏离表用 fill。承诺函和授权书用 manual。签字盖章页用 seal。
 
+旧方案用法：{{source_rule}}
+旧方案：
+{{source}}
+
 只输出 JSON，不要输出其他内容。原文没有的要求不要编成目录。
 格式：
 {"nodes":[{"title":"一级标题","attr":"tech","content_mode":"ai","children":[{"title":"二级标题","attr":"tech","content_mode":"ai","children":[]}]}]}

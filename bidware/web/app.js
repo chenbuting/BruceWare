@@ -985,6 +985,14 @@ function renderFlowSettings(main, current) {
   const wordMax = el("input", { type: "number", value: current.word_max || 0 });
   const anonymous = el("input", { type: "checkbox" });
   anonymous.checked = !!current.anonymous;
+  const source = el("select");
+  (state.meta?.writing?.source_modes || []).forEach((item) => {
+    const option = el("option", { value: item.id }, [item.label]);
+    if (item.id === current.source_mode) option.selected = true;
+    source.append(option);
+  });
+  const sourceInput = el("input", { type: "file", accept: (state.meta?.suffixes || []).join(",") });
+  const locked = !!current.source_locked;
   main.append(el("div", { class: "card col" }, [
     el("p", { class: "muted" }, [state.meta?.writing?.later_note || ""]),
     field("写法", mode),
@@ -993,23 +1001,74 @@ function renderFlowSettings(main, current) {
     field("全文最少字数，0 表示先不限制", wordMin),
     field("全文最多字数，0 表示先不限制", wordMax),
     el("label", { class: "line" }, [anonymous, "暗标：技术标不写公司名（写正文时再用）"]),
+    field("旧方案怎么用", source),
+    el("p", { class: "muted" }, [state.meta?.writing?.source_note || ""]),
+    locked ? el("p", { class: "muted" }, ["正文已经开始写，不能再更换旧方案。"]) : el("div", { class: "row" }, [
+      sourceInput,
+      el("button", {
+        class: "btn",
+        type: "button",
+        onclick: () => uploadSource(current.id, sourceInput),
+      }, ["上传旧方案"]),
+    ]),
+    current.source ? el("div", { class: "row" }, [
+      el("span", {}, [`${current.source.name}（${current.source.chars} 字）`]),
+      el("button", {
+        class: "btn",
+        type: "button",
+        disabled: locked,
+        onclick: () => removeSource(current.id),
+      }, ["移除"]),
+    ]) : null,
     el("button", {
       class: "btn primary",
       type: "button",
-      onclick: () => saveFlowSettings(current, mode, missing, wordMin, wordMax, anonymous, false),
+      onclick: () => saveFlowSettings(current, mode, missing, wordMin, wordMax, anonymous, source, false),
     }, ["保存"]),
-  ]));
-  main._flowSettings = { mode, missing, wordMin, wordMax, anonymous };
+  ].filter(Boolean)));
+  main._flowSettings = { mode, missing, wordMin, wordMax, anonymous, source };
 }
 
-async function saveFlowSettings(current, mode, missing, wordMin, wordMax, anonymous, quiet) {
-  await saveProject({
+async function uploadSource(projectId, input) {
+  const file = input.files && input.files[0];
+  if (!file) {
+    state.error = "请先选择旧方案";
+    render();
+    return;
+  }
+  const form = new FormData();
+  form.append("file", file);
+  try {
+    state.detail.project = await api(`/api/projects/${projectId}/source`, { method: "POST", body: form });
+    state.message = "旧方案已上传。已有目录和正文先留着。";
+    state.error = "";
+  } catch (err) {
+    state.error = err.message;
+  }
+  render();
+}
+
+async function removeSource(projectId) {
+  try {
+    state.detail.project = await api(`/api/projects/${projectId}/source`, { method: "DELETE" });
+    state.message = "已移除旧方案。已有目录和正文先留着。";
+    state.error = "";
+  } catch (err) {
+    state.error = err.message;
+  }
+  render();
+}
+
+async function saveFlowSettings(current, mode, missing, wordMin, wordMax, anonymous, source, quiet) {
+  const payload = {
     mode: mode.value,
     missing_mode: missing.value,
     word_min: Number(wordMin.value || 0),
     word_max: Number(wordMax.value || 0),
     anonymous: anonymous.checked,
-  });
+  };
+  if (source) payload.source_mode = source.value;
+  await saveProject(payload);
   if (!quiet) {
     state.message = "生成设置已保存";
     state.error = "";
@@ -1427,6 +1486,7 @@ async function goStep(current, stepId) {
         box.querySelector("[data-field='min']"),
         box.querySelector("[data-field='max']"),
         box.querySelector("[data-field='anonymous']"),
+        box.querySelector("[data-field='source']"),
         true,
       );
     } catch (err) {
@@ -1624,6 +1684,7 @@ function render() {
     const box = settingsBox.querySelector("input[type='checkbox']");
     if (selects[0]) selects[0].dataset.field = "mode";
     if (selects[1]) selects[1].dataset.field = "missing";
+    if (selects[2]) selects[2].dataset.field = "source";
     if (numbers[0]) numbers[0].dataset.field = "min";
     if (numbers[1]) numbers[1].dataset.field = "max";
     if (box) box.dataset.field = "anonymous";

@@ -70,6 +70,9 @@ def public_project(data: dict[str, Any]) -> dict[str, Any]:
         "missing_mode": str(data.get("missing_mode") or _default_missing()),
         "word_min": _as_int(data.get("word_min")),
         "word_max": _as_int(data.get("word_max")),
+        "source_mode": str(data.get("source_mode") or _default_source()),
+        "source": _public_source(data.get("source")),
+        "source_locked": _source_locked(str(data.get("id") or ""), data),
         "created_at": data.get("created_at") or "",
         "updated_at": data.get("updated_at") or "",
         "files": data.get("files") or [],
@@ -109,6 +112,8 @@ def create_project(name: str, mode_id: str) -> dict[str, Any]:
         "missing_mode": _default_missing(),
         "word_min": 0,
         "word_max": 0,
+        "source_mode": _default_source(),
+        "source": {},
         "created_at": now_text(),
         "updated_at": now_text(),
         "files": [],
@@ -150,6 +155,12 @@ def update_project(project_id: str, incoming: dict[str, Any]) -> dict[str, Any]:
         data["word_min"] = _positive_int(incoming.get("word_min"), "最少字数")
     if "word_max" in incoming:
         data["word_max"] = _positive_int(incoming.get("word_max"), "最多字数")
+    if "source_mode" in incoming:
+        mode_id = str(incoming.get("source_mode") or "")
+        known = {item["id"] for item in writing_options()["source_modes"]}
+        if mode_id not in known:
+            raise ValueError("请选择旧方案怎么用")
+        data["source_mode"] = mode_id
     save_project(data)
     return data
 
@@ -181,6 +192,70 @@ def add_file(project_id: str, file_name: str, raw: bytes, text: str) -> dict[str
     data["files"] = files
     save_project(data)
     return record
+
+
+def add_source(project_id: str, file_name: str, raw: bytes, text: str) -> dict[str, Any]:
+    """放上一份旧方案。已有目录和正文先留着，重新生成时才用它。"""
+
+    data = get_project(project_id)
+    if _source_locked(project_id, data):
+        from app.config import phrase
+
+        raise ValueError(phrase("source_locked"))
+    folder = _project_dir(project_id) / "source"
+    folder.mkdir(parents=True, exist_ok=True)
+    for path in folder.glob("file.*"):
+        path.unlink(missing_ok=True)
+    suffix = "." + file_name.rsplit(".", 1)[-1].lower() if "." in file_name else ""
+    (folder / f"file{suffix}").write_bytes(raw)
+    (folder / "text.txt").write_text(text, encoding="utf-8")
+    data["source"] = {"name": file_name, "chars": len(text.strip())}
+    save_project(data)
+    return public_project(data)
+
+
+def remove_source(project_id: str) -> dict[str, Any]:
+    data = get_project(project_id)
+    if _source_locked(project_id, data):
+        from app.config import phrase
+
+        raise ValueError(phrase("source_locked"))
+    folder = _project_dir(project_id) / "source"
+    if folder.is_dir():
+        for path in folder.glob("*"):
+            if path.is_file():
+                path.unlink(missing_ok=True)
+    data["source"] = {}
+    save_project(data)
+    return public_project(data)
+
+
+def read_source_text(project_id: str) -> str:
+    path = _project_dir(project_id) / "source" / "text.txt"
+    if not path.is_file():
+        return ""
+    return path.read_text(encoding="utf-8")
+
+
+def _public_source(raw: Any) -> dict[str, Any] | None:
+    source = raw if isinstance(raw, dict) else {}
+    name = str(source.get("name") or "")
+    if not name:
+        return None
+    return {"name": name, "chars": _as_int(source.get("chars"))}
+
+
+def _source_locked(project_id: str, data: dict[str, Any]) -> bool:
+    job = data.get("draft_job") if isinstance(data.get("draft_job"), dict) else {}
+    if job.get("status") in ("running", "paused"):
+        return True
+    folder = _project_dir(project_id) / "drafts"
+    return folder.is_dir() and any(folder.glob("*.json"))
+
+
+def _default_source() -> str:
+    modes = writing_options()["source_modes"]
+    return str(modes[0]["id"]) if modes else ""
 
 
 def delete_file(project_id: str, file_id: str) -> None:

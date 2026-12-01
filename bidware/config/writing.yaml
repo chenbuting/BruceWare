@@ -1,6 +1,30 @@
 # 生成设置里「缺了怎么写」。具体用词仍走 phrases.yaml。
 
-later_note: 旧方案、知识库、配图和导出版式还没接上。这里先记住写法、字数，以及缺资料时怎么写。
+later_note: 知识库、配图和导出版式还没接上。这里可以记住写法、字数、缺资料时怎么写，以及要不要用旧方案。
+
+# 更换旧方案不会马上改已有目录和正文。
+source_note: 更换或移除旧方案后，已有目录和正文先留着。重新生成时才会用现在这份。
+
+source_empty:
+  outline_rule: 没有上传旧方案，只根据招标文件解析生成目录。
+  section_rule: 没有上传旧方案。
+
+source_modes:
+  - id: none
+    label: 不用旧方案
+    use_file: false
+    outline_rule: 只根据招标文件解析生成目录。
+    section_rule: 没有使用旧方案。
+  - id: keep
+    label: 沿用原方案目录
+    use_file: true
+    outline_rule: 以旧方案目录为主，只补招标文件里明确缺少的章节。
+    section_rule: 旧方案里有相近内容时，先保留原意，再按招标要求补全。不要改掉原方案里已经写明的事实。
+  - id: extend
+    label: 在原方案上补充
+    use_file: true
+    outline_rule: 保留旧方案的一级目录，再按招标评分项补上缺少的章节。
+    section_rule: 结合旧方案相近内容还原、优化和扩充。旧方案没有的公司、报价、资质不要写成已有事实。
 
 missing_modes:
   - id: strict

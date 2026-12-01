@@ -119,7 +119,33 @@ def writing_options() -> dict[str, Any]:
                 "description": str(item.get("description") or ""),
             }
         )
-    return {"later_note": str(raw.get("later_note") or ""), "missing_modes": modes_found}
+    source_modes = []
+    for item in raw.get("source_modes") or []:
+        if not isinstance(item, dict):
+            continue
+        mode_id = str(item.get("id") or "").strip()
+        if not mode_id:
+            continue
+        source_modes.append(
+            {
+                "id": mode_id,
+                "label": str(item.get("label") or mode_id),
+                "use_file": bool(item.get("use_file")),
+                "outline_rule": str(item.get("outline_rule") or ""),
+                "section_rule": str(item.get("section_rule") or ""),
+            }
+        )
+    empty = raw.get("source_empty") if isinstance(raw.get("source_empty"), dict) else {}
+    return {
+        "later_note": str(raw.get("later_note") or ""),
+        "missing_modes": modes_found,
+        "source_modes": source_modes,
+        "source_note": str(raw.get("source_note") or ""),
+        "source_empty": {
+            "outline_rule": str(empty.get("outline_rule") or ""),
+            "section_rule": str(empty.get("section_rule") or ""),
+        },
+    }
 
 
 def bidder_fields() -> list[dict[str, str]]:

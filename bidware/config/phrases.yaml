@@ -16,4 +16,5 @@ reject_need_bid: 请先上传要检查的投标文件。
 reject_need_items: 废标项检查需要至少一条启用的检查项。
 reject_busy: 正在检查，请等它结束。
 reject_changed: 文件有变化，请重新提取检查项。
+source_locked: 正文已经开始写，不能再更换旧方案。
 system: 你是标书编制助手。只根据给出的招标文件整理，不编造原文没有的公司、报价、资质和证书。

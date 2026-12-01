@@ -126,6 +126,8 @@ def _outline(project_id: str) -> None:
             section_name=str(project.get("section_name") or "未分标段"),
             attr_ids=_ids(outline_attrs()),
             content_mode_ids=_ids(content_modes()),
+            source_rule=_source_rule(project, "outline_rule"),
+            source=_source_text(project),
         )
         nodes = _normalize_nodes(_load_json_text(complete(prompt)))
         if not nodes:
@@ -317,7 +319,38 @@ def _section_prompt(project: dict[str, Any], node: dict[str, Any]) -> str:
         anonymous_rule=anonymous,
         facts=facts,
         parse=_parse_blob(str(project["id"])),
+        source_rule=_source_rule(project, "section_rule"),
+        source=_source_text(project),
     )
+
+
+def _source_rule(project: dict[str, Any], key: str) -> str:
+    """按配置决定旧方案怎么用。没传文件就用空规则。"""
+
+    from app.catalog import writing_options
+
+    options = writing_options()
+    mode_id = str(project.get("source_mode") or "")
+    mode = next((item for item in options["source_modes"] if item["id"] == mode_id), None)
+    text = store.read_source_text(str(project.get("id") or "")).strip()
+    if mode is None or not mode.get("use_file") or not text:
+        empty = options["source_empty"]
+        return str(empty.get(key) or "")
+    return str(mode.get(key) or "")
+
+
+def _source_text(project: dict[str, Any]) -> str:
+    from app.catalog import writing_options
+
+    options = writing_options()
+    mode_id = str(project.get("source_mode") or "")
+    mode = next((item for item in options["source_modes"] if item["id"] == mode_id), None)
+    if mode is None or not mode.get("use_file"):
+        return "没有使用旧方案。"
+    text = store.read_source_text(str(project.get("id") or "")).strip()
+    if not text:
+        return "没有上传旧方案。"
+    return store.clip_text(text)
 
 
 def _mode_of(mode_id: str) -> dict[str, Any] | None:
