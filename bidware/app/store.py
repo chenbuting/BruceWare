@@ -70,6 +70,7 @@ def public_project(data: dict[str, Any]) -> dict[str, Any]:
         "missing_mode": str(data.get("missing_mode") or _default_missing()),
         "word_min": _as_int(data.get("word_min")),
         "word_max": _as_int(data.get("word_max")),
+        "section_words": _as_int(data.get("section_words")),
         "source_mode": str(data.get("source_mode") or _default_source()),
         "source": _public_source(data.get("source")),
         "source_locked": _source_locked(str(data.get("id") or ""), data),
@@ -117,6 +118,7 @@ def create_project(name: str, mode_id: str) -> dict[str, Any]:
         "missing_mode": _default_missing(),
         "word_min": 0,
         "word_max": 0,
+        "section_words": 0,
         "source_mode": _default_source(),
         "source": {},
         "knowledge_ids": [],
@@ -165,6 +167,8 @@ def update_project(project_id: str, incoming: dict[str, Any]) -> dict[str, Any]:
         data["word_min"] = _positive_int(incoming.get("word_min"), "最少字数")
     if "word_max" in incoming:
         data["word_max"] = _positive_int(incoming.get("word_max"), "最多字数")
+    if "section_words" in incoming:
+        data["section_words"] = _positive_int(incoming.get("section_words"), "每小节字数")
     if "source_mode" in incoming:
         mode_id = str(incoming.get("source_mode") or "")
         known = {item["id"] for item in writing_options()["source_modes"]}

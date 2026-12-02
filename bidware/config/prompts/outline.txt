@@ -14,6 +14,9 @@
 参考知识库：
 {{knowledge}}
 
+投标人资料：
+{{credential}}
+
 只输出 JSON，不要输出其他内容。原文没有的要求不要编成目录。
 格式：
 {"nodes":[{"title":"一级标题","attr":"tech","content_mode":"ai","children":[{"title":"二级标题","attr":"tech","content_mode":"ai","children":[]}]}]}

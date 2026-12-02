@@ -26,6 +26,16 @@ source_modes:
     outline_rule: 保留旧方案的一级目录，再按招标评分项补上缺少的章节。
     section_rule: 结合旧方案相近内容还原、优化和扩充。旧方案没有的公司、报价、资质不要写成已有事实。
 
+# 字数单位是字。0 表示先不限制。
+section_words_note: 每小节大约多少字，0 表示先不限制
+word_empty: 全文和本节字数先不限制。
+word_min_only: 全文不少于 {{word_min}} 字。
+word_max_only: 全文不超过 {{word_max}} 字。
+word_both: 全文大约 {{word_min}} 到 {{word_max}} 字。
+section_words_rule: 这一节约 {{section_words}} 字，可以上下浮动。
+rewrite_empty: 没有额外修改要求。
+rewrite_chars: 400
+
 missing_modes:
   - id: strict
     label: 按资料写

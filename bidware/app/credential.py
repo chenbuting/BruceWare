@@ -42,6 +42,48 @@ def _section(section_id: str) -> dict[str, Any] | None:
     return None
 
 
+def prompt_text(hide_names: bool = False) -> str:
+    """收成一段文字，给目录、事实和正文用。图片不放进去。"""
+
+    from app.store import clip_text
+
+    options = credential_options()
+    if hide_names:
+        return str(options.get("anonymous_text") or "")
+    data = _load()
+    chunks = []
+    for section in options["sections"]:
+        if not section.get("prompt"):
+            continue
+        if section["kind"] == "fields":
+            lines = []
+            for field in section["fields"]:
+                value = str(data["values"].get(field["id"]) or "").strip()
+                if value:
+                    lines.append(f"{field['label']}：{value}")
+            if lines:
+                chunks.append(f"【{section['label']}】\n" + "\n".join(lines))
+        elif section["kind"] == "records":
+            lines = []
+            for row in _rows(data, section["id"]):
+                values = row.get("values") if isinstance(row.get("values"), dict) else {}
+                parts = []
+                for field in section["fields"]:
+                    value = str(values.get(field["id"]) or "").strip()
+                    if value:
+                        parts.append(f"{field['label']}：{value}")
+                if not parts:
+                    continue
+                if row.get("images"):
+                    parts.append(str(options.get("image_note") or ""))
+                lines.append("；".join(part for part in parts if part))
+            if lines:
+                chunks.append(f"【{section['label']}】\n" + "\n".join(lines))
+    if not chunks:
+        return str(options.get("empty_text") or "")
+    return clip_text("\n\n".join(chunks))
+
+
 def public_library() -> dict[str, Any]:
     """给页面的资信库。图片只给编号和文件名。"""
 

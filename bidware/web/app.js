@@ -30,6 +30,7 @@ const state = {
   tree: [],
   factItems: [],
   picked: "",
+  rewriteNote: "",
   wasOutline: false,
   wasFacts: false,
 };
@@ -1043,6 +1044,7 @@ function renderFlowSettings(main, current) {
   });
   const wordMin = el("input", { type: "number", value: current.word_min || 0, "data-field": "min" });
   const wordMax = el("input", { type: "number", value: current.word_max || 0, "data-field": "max" });
+  const sectionWords = el("input", { type: "number", value: current.section_words || 0, "data-field": "section-words" });
   const anonymous = el("input", { type: "checkbox", "data-field": "anonymous" });
   anonymous.checked = !!current.anonymous;
   const source = el("select", { "data-field": "source" });
@@ -1087,6 +1089,7 @@ function renderFlowSettings(main, current) {
     missingText,
     field("全文最少字数，0 表示先不限制", wordMin),
     field("全文最多字数，0 表示先不限制", wordMax),
+    field(state.meta?.writing?.section_words_note || "每小节大约多少字，0 表示先不限制", sectionWords),
     el("label", { class: "line" }, [anonymous, "暗标：技术标不写公司名（写正文时再用）"]),
     field("旧方案怎么用", source),
     el("p", { class: "muted" }, [state.meta?.writing?.source_note || ""]),
@@ -1164,6 +1167,7 @@ async function saveFlowSettings(current, quiet) {
     missing_mode: box.querySelector("[data-field='missing']").value,
     word_min: Number(box.querySelector("[data-field='min']").value || 0),
     word_max: Number(box.querySelector("[data-field='max']").value || 0),
+    section_words: Number(box.querySelector("[data-field='section-words']").value || 0),
     anonymous: box.querySelector("[data-field='anonymous']").checked,
     source_mode: box.querySelector("[data-field='source']").value,
     knowledge_ids: [...box.querySelectorAll("[data-field='knowledge']")].filter((item) => item.checked).map((item) => item.value),
@@ -1510,11 +1514,20 @@ function renderDraft(main, current) {
         alt: draft.figure.title || "配图",
       }) : null,
       draft?.figure?.title ? el("p", { class: "muted" }, [`图 ${draft.figure.title}`]) : null,
+      el("textarea", {
+        rows: "3",
+        placeholder: "想怎么改，写在这里。留空就按原来的要求重写。",
+        oninput: (event) => { state.rewriteNote = event.target.value; },
+      }, [state.rewriteNote || ""]),
       el("button", {
         class: "btn",
         type: "button",
         disabled: !picked || job.status === "running",
-        onclick: () => picked && runAction(() => api(`/api/projects/${current.id}/drafts/${picked.id}/rewrite`, { method: "POST" }), "正在重写这一节"),
+        onclick: () => picked && runAction(() => api(`/api/projects/${current.id}/drafts/${picked.id}/rewrite`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ note: state.rewriteNote || "" }),
+        }), "正在重写这一节"),
       }, ["重写这一节"]),
     ].filter(Boolean)),
   ]));
@@ -2050,7 +2063,8 @@ function render() {
     if (selects[5]) selects[5].dataset.field = "template";
     if (numbers[0]) numbers[0].dataset.field = "min";
     if (numbers[1]) numbers[1].dataset.field = "max";
-    if (numbers[2]) numbers[2].dataset.field = "ratio";
+    if (numbers[2]) numbers[2].dataset.field = "section-words";
+    if (numbers[3]) numbers[3].dataset.field = "ratio";
     if (box) box.dataset.field = "anonymous";
   }
 }

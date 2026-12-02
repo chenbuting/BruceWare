@@ -6,7 +6,7 @@ from typing import Any
 
 from urllib.parse import quote
 
-from fastapi import APIRouter, File, Form, UploadFile
+from fastapi import APIRouter, Body, File, Form, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 
 from app.catalog import bidder_fields, content_modes, flow_steps, mode_by_id, modes, outline_attrs, parse_items, public_item, writing_options
@@ -528,10 +528,13 @@ def post_pause(project_id: str):
 
 
 @router.post("/projects/{project_id}/drafts/{node_id}/rewrite")
-def post_rewrite(project_id: str, node_id: str):
+def post_rewrite(project_id: str, node_id: str, body: dict[str, Any] | None = Body(default=None)):
+    """重写一节。body.note 是这一次的修改要求，可以不写。"""
+
+    note = str((body or {}).get("note") or "")
     try:
         store.get_project(project_id)
-        return ok(rewrite_draft(project_id, node_id))
+        return ok(rewrite_draft(project_id, node_id, note))
     except KeyError as exc:
         return fail(str(exc), 404)
     except ValueError as exc:

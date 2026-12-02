@@ -145,6 +145,14 @@ def writing_options() -> dict[str, Any]:
             "outline_rule": str(empty.get("outline_rule") or ""),
             "section_rule": str(empty.get("section_rule") or ""),
         },
+        "section_words_note": str(raw.get("section_words_note") or ""),
+        "word_empty": str(raw.get("word_empty") or ""),
+        "word_min_only": str(raw.get("word_min_only") or ""),
+        "word_max_only": str(raw.get("word_max_only") or ""),
+        "word_both": str(raw.get("word_both") or ""),
+        "section_words_rule": str(raw.get("section_words_rule") or ""),
+        "rewrite_empty": str(raw.get("rewrite_empty") or ""),
+        "rewrite_chars": int(raw.get("rewrite_chars") or 0),
     }
 
 
@@ -187,12 +195,16 @@ def credential_options() -> dict[str, Any]:
                 "kind": str(item.get("kind") or "fields"),
                 "hint": str(item.get("hint") or ""),
                 "images": bool(item.get("images")),
+                "prompt": bool(item.get("prompt", True)),
                 "fields": fields,
             }
         )
     return {
         "sections": sections,
         "image_suffixes": [str(item).lower() for item in raw.get("image_suffixes") or []],
+        "empty_text": str(raw.get("empty_text") or ""),
+        "anonymous_text": str(raw.get("anonymous_text") or ""),
+        "image_note": str(raw.get("image_note") or ""),
     }
 
 

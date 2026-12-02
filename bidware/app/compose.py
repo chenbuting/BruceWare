@@ -129,6 +129,7 @@ def _outline(project_id: str) -> None:
             source_rule=_source_rule(project, "outline_rule"),
             source=_source_text(project),
             knowledge=_knowledge(project),
+            credential=_credential(False),
         )
         nodes = _normalize_nodes(_load_json_text(complete(prompt)))
         if not nodes:
@@ -165,6 +166,7 @@ def _facts(project_id: str) -> None:
             read_prompt("facts"),
             parse=_parse_blob(project_id),
             knowledge=_knowledge(project),
+            credential=_credential(False),
         )
         raw = _load_json_text(complete(prompt))
         items = _normalize_facts(raw.get("items") if isinstance(raw, dict) else [])
@@ -255,17 +257,19 @@ def _draft(project_id: str) -> None:
         _end(project_id)
 
 
-def rewrite_draft(project_id: str, node_id: str) -> dict[str, Any]:
+def rewrite_draft(project_id: str, node_id: str, note: str = "") -> dict[str, Any]:
+    """按补充要求重写一节。要求只用于这一次，不写进标书设置。"""
+
     project = store.get_project(project_id)
     node = _find_node(store.load_outline(project_id), node_id)
     if node is None:
         raise ValueError("没有这一节")
     _begin(project_id, "draft_job")
-    threading.Thread(target=_rewrite, args=(project_id, node_id), daemon=True).start()
+    threading.Thread(target=_rewrite, args=(project_id, node_id, note), daemon=True).start()
     return store.public_project(project)
 
 
-def _rewrite(project_id: str, node_id: str) -> None:
+def _rewrite(project_id: str, node_id: str, note: str = "") -> None:
     try:
         project = store.get_project(project_id)
         node = _find_node(store.load_outline(project_id), node_id)
@@ -275,7 +279,7 @@ def _rewrite(project_id: str, node_id: str) -> None:
         job["current"] = node_id
         project["draft_job"] = job
         store.save_project(project)
-        _write_node(project, node)
+        _write_node(project, node, note)
         _finish(project_id, "draft_job", "done", "")
     except Exception as exc:
         _finish(project_id, "draft_job", "error", str(exc))
@@ -283,7 +287,7 @@ def _rewrite(project_id: str, node_id: str) -> None:
         _end(project_id)
 
 
-def _write_node(project: dict[str, Any], node: dict[str, Any]) -> None:
+def _write_node(project: dict[str, Any], node: dict[str, Any], note: str = "") -> None:
     mode = _mode_of(str(node.get("content_mode") or ""))
     if mode and not mode.get("generate"):
         content = mode["template"]
@@ -291,7 +295,7 @@ def _write_node(project: dict[str, Any], node: dict[str, Any]) -> None:
         error = ""
     else:
         try:
-            content = complete(_section_prompt(project, node))
+            content = complete(_section_prompt(project, node, note))
             status = "success"
             error = ""
         except ValueError as exc:
@@ -322,7 +326,7 @@ def _write_node(project: dict[str, Any], node: dict[str, Any]) -> None:
     )
 
 
-def _section_prompt(project: dict[str, Any], node: dict[str, Any]) -> str:
+def _section_prompt(project: dict[str, Any], node: dict[str, Any], note: str = "") -> str:
     attr = next((item for item in outline_attrs() if item["id"] == node.get("attr")), None)
     hide_name = bool(project.get("anonymous")) and str(node.get("attr") or "") == anonymous_attr()
     anonymous = "这一节不要出现公司名和人员姓名。" if hide_name else "可以写出全局事实里的单位名称。"
@@ -332,14 +336,55 @@ def _section_prompt(project: dict[str, Any], node: dict[str, Any]) -> str:
         title=str(node.get("title") or ""),
         attr_label=str(attr["label"]) if attr else "",
         missing_rule=_missing_rule(project),
+        word_rule=_word_rule(project),
         anonymous_rule=anonymous,
+        rewrite_note=_rewrite_note(note),
         facts=facts,
         parse=_parse_blob(str(project["id"])),
         source_rule=_source_rule(project, "section_rule"),
         source=_source_text(project),
         knowledge=_knowledge(project),
+        credential=_credential(hide_name),
         figure_rule=_figure_rule(project),
     )
+
+
+def _word_rule(project: dict[str, Any]) -> str:
+    """把全文和每节字数说清楚。0 表示那一项先不限制。"""
+
+    from app.catalog import writing_options
+
+    options = writing_options()
+    low = int(project.get("word_min") or 0)
+    high = int(project.get("word_max") or 0)
+    section = int(project.get("section_words") or 0)
+    parts = []
+    if low and high:
+        parts.append(fill_prompt(options["word_both"], word_min=str(low), word_max=str(high)))
+    elif low:
+        parts.append(fill_prompt(options["word_min_only"], word_min=str(low)))
+    elif high:
+        parts.append(fill_prompt(options["word_max_only"], word_max=str(high)))
+    if section:
+        parts.append(fill_prompt(options["section_words_rule"], section_words=str(section)))
+    return "".join(parts) if parts else str(options.get("word_empty") or "")
+
+
+def _rewrite_note(note: str) -> str:
+    from app.catalog import writing_options
+
+    options = writing_options()
+    text = note.strip()
+    limit = int(options.get("rewrite_chars") or 0)
+    if limit > 0 and len(text) > limit:
+        text = text[:limit]
+    return text or str(options.get("rewrite_empty") or "")
+
+
+def _credential(hide_names: bool) -> str:
+    from app.credential import prompt_text
+
+    return prompt_text(hide_names)
 
 
 def _knowledge(project: dict[str, Any]) -> str:
