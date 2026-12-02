@@ -17,6 +17,7 @@ reject_need_items: 废标项检查需要至少一条启用的检查项。
 reject_busy: 正在检查，请等它结束。
 reject_changed: 文件有变化，请重新提取检查项。
 source_locked: 正文已经开始写，不能再更换旧方案。
+settings_locked: 正文已经开始写，这些设置不能再改。导出版式还可以换。
 no_image_model: 还没配置生图模型，这张图跳过了，正文已保留。
 figure_failed: 这张图没生成成功，正文已保留。
 template_locked: 系统模板不能直接修改。

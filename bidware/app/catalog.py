@@ -153,6 +153,10 @@ def writing_options() -> dict[str, Any]:
         "section_words_rule": str(raw.get("section_words_rule") or ""),
         "rewrite_empty": str(raw.get("rewrite_empty") or ""),
         "rewrite_chars": int(raw.get("rewrite_chars") or 0),
+        "repair_note": str(raw.get("repair_note") or ""),
+        "repair_short": str(raw.get("repair_short") or ""),
+        "repair_ratio": int(raw.get("repair_ratio") or 0),
+        "settings_lock_note": str(raw.get("settings_lock_note") or ""),
     }
 
 

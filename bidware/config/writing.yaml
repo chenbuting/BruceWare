@@ -36,6 +36,12 @@ section_words_rule: 这一节约 {{section_words}} 字，可以上下浮动。
 rewrite_empty: 没有额外修改要求。
 rewrite_chars: 400
 
+# 某一节写完后，不到每小节字数的这个百分比，就再补写一次。
+repair_note: 打开后，某一节不到每小节字数的八成，会再补写一次。报价、填表和签字页不补。
+repair_short: 这一节偏短。
+repair_ratio: 80
+settings_lock_note: 正文已经开始写，这些设置不能再改。导出版式还可以换。
+
 missing_modes:
   - id: strict
     label: 按资料写

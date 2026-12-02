@@ -71,6 +71,8 @@ def public_project(data: dict[str, Any]) -> dict[str, Any]:
         "word_min": _as_int(data.get("word_min")),
         "word_max": _as_int(data.get("word_max")),
         "section_words": _as_int(data.get("section_words")),
+        "word_repair": bool(data.get("word_repair")),
+        "settings_locked": _source_locked(str(data.get("id") or ""), data),
         "source_mode": str(data.get("source_mode") or _default_source()),
         "source": _public_source(data.get("source")),
         "source_locked": _source_locked(str(data.get("id") or ""), data),
@@ -119,6 +121,7 @@ def create_project(name: str, mode_id: str) -> dict[str, Any]:
         "word_min": 0,
         "word_max": 0,
         "section_words": 0,
+        "word_repair": False,
         "source_mode": _default_source(),
         "source": {},
         "knowledge_ids": [],
@@ -138,6 +141,7 @@ def create_project(name: str, mode_id: str) -> dict[str, Any]:
 
 def update_project(project_id: str, incoming: dict[str, Any]) -> dict[str, Any]:
     data = get_project(project_id)
+    _reject_locked_changes(project_id, data, incoming)
     if "name" in incoming:
         title = str(incoming.get("name") or "").strip()
         if not title:
@@ -169,6 +173,8 @@ def update_project(project_id: str, incoming: dict[str, Any]) -> dict[str, Any]:
         data["word_max"] = _positive_int(incoming.get("word_max"), "最多字数")
     if "section_words" in incoming:
         data["section_words"] = _positive_int(incoming.get("section_words"), "每小节字数")
+    if "word_repair" in incoming:
+        data["word_repair"] = bool(incoming.get("word_repair"))
     if "source_mode" in incoming:
         mode_id = str(incoming.get("source_mode") or "")
         known = {item["id"] for item in writing_options()["source_modes"]}
@@ -292,6 +298,43 @@ def _public_source(raw: Any) -> dict[str, Any] | None:
     if not name:
         return None
     return {"name": name, "chars": _as_int(source.get("chars"))}
+
+
+def _reject_locked_changes(project_id: str, data: dict[str, Any], incoming: dict[str, Any]) -> None:
+    """正文开始后，只允许改导出版式和步骤。没改的项照常保存。"""
+
+    if not _source_locked(project_id, data):
+        return
+    from app.config import phrase
+
+    locked = False
+    if "mode" in incoming and str(incoming.get("mode") or "") != str(data.get("mode") or ""):
+        locked = True
+    if "missing_mode" in incoming and str(incoming.get("missing_mode") or "") != str(data.get("missing_mode") or _default_missing()):
+        locked = True
+    if "anonymous" in incoming and bool(incoming.get("anonymous")) != bool(data.get("anonymous")):
+        locked = True
+    if "word_repair" in incoming and bool(incoming.get("word_repair")) != bool(data.get("word_repair")):
+        locked = True
+    if "source_mode" in incoming and str(incoming.get("source_mode") or "") != str(data.get("source_mode") or _default_source()):
+        locked = True
+    for key in ("word_min", "word_max", "section_words", "figure_ratio"):
+        if key in incoming and _as_int(incoming.get(key)) != _as_int(data.get(key)):
+            locked = True
+    figure_now = {
+        "figure_mode": str(data.get("figure_mode") or _default_figure("mode")),
+        "figure_layout": str(data.get("figure_layout") or _default_figure("layout")),
+    }
+    for key, current in figure_now.items():
+        if key in incoming and str(incoming.get(key) or "") != current:
+            locked = True
+    if "knowledge_ids" in incoming:
+        old_ids = {str(item) for item in data.get("knowledge_ids") or []}
+        new_ids = {str(item) for item in incoming.get("knowledge_ids") or []}
+        if old_ids != new_ids:
+            locked = True
+    if locked:
+        raise ValueError(phrase("settings_locked"))
 
 
 def _source_locked(project_id: str, data: dict[str, Any]) -> bool:

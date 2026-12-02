@@ -1045,6 +1045,8 @@ function renderFlowSettings(main, current) {
   const wordMin = el("input", { type: "number", value: current.word_min || 0, "data-field": "min" });
   const wordMax = el("input", { type: "number", value: current.word_max || 0, "data-field": "max" });
   const sectionWords = el("input", { type: "number", value: current.section_words || 0, "data-field": "section-words" });
+  const repair = el("input", { type: "checkbox", "data-field": "repair" });
+  repair.checked = !!current.word_repair;
   const anonymous = el("input", { type: "checkbox", "data-field": "anonymous" });
   anonymous.checked = !!current.anonymous;
   const source = el("select", { "data-field": "source" });
@@ -1054,7 +1056,7 @@ function renderFlowSettings(main, current) {
     source.append(option);
   });
   const sourceInput = el("input", { type: "file", accept: (state.meta?.suffixes || []).join(",") });
-  const locked = !!current.source_locked;
+  const locked = !!current.settings_locked;
   const figureMode = el("select", { "data-field": "figure-mode" });
   (state.meta?.figure?.modes || []).forEach((item) => {
     const option = el("option", { value: item.id }, [item.label]);
@@ -1078,18 +1080,24 @@ function renderFlowSettings(main, current) {
   const knowledgeBox = el("div", { class: "scroll col" }, (state.library?.docs || []).map((doc) => {
     const box = el("input", { type: "checkbox", value: doc.id, "data-field": "knowledge" });
     box.checked = pickedIds.has(doc.id);
+    box.disabled = !!current.settings_locked;
     const folder = (state.library?.folders || []).find((item) => item.id === doc.folder_id);
     const name = folder ? `${folder.name} / ${doc.name}` : doc.name;
     return el("label", { class: "line" }, [box, `${name}（${doc.chars} 字）`]);
   }));
+  [mode, missing, wordMin, wordMax, sectionWords, repair, anonymous, source, figureMode, figureLayout, ratio].forEach((node) => {
+    node.disabled = locked;
+  });
   main.append(el("div", { class: "card col" }, [
     el("p", { class: "muted" }, [state.meta?.writing?.later_note || ""]),
+    locked ? el("p", { class: "muted" }, [state.meta?.writing?.settings_lock_note || ""]) : null,
     field("写法", mode),
     field("缺资料时怎么写", missing),
     missingText,
     field("全文最少字数，0 表示先不限制", wordMin),
     field("全文最多字数，0 表示先不限制", wordMax),
     field(state.meta?.writing?.section_words_note || "每小节大约多少字，0 表示先不限制", sectionWords),
+    el("label", { class: "line" }, [repair, state.meta?.writing?.repair_note || "字数不够时再补写一次"]),
     el("label", { class: "line" }, [anonymous, "暗标：技术标不写公司名（写正文时再用）"]),
     field("旧方案怎么用", source),
     el("p", { class: "muted" }, [state.meta?.writing?.source_note || ""]),
@@ -1168,6 +1176,7 @@ async function saveFlowSettings(current, quiet) {
     word_min: Number(box.querySelector("[data-field='min']").value || 0),
     word_max: Number(box.querySelector("[data-field='max']").value || 0),
     section_words: Number(box.querySelector("[data-field='section-words']").value || 0),
+    word_repair: box.querySelector("[data-field='repair']").checked,
     anonymous: box.querySelector("[data-field='anonymous']").checked,
     source_mode: box.querySelector("[data-field='source']").value,
     knowledge_ids: [...box.querySelectorAll("[data-field='knowledge']")].filter((item) => item.checked).map((item) => item.value),
@@ -1507,6 +1516,7 @@ function renderDraft(main, current) {
       el("strong", {}, [picked?.title || ""]),
       el("pre", {}, [draft?.content || (draft?.error ? "" : "这一节还没写。")]),
       draft?.error ? el("p", { class: "err" }, [draft.error]) : null,
+      draft?.short ? el("p", { class: "muted" }, [state.meta?.writing?.repair_short || "这一节偏短。"]) : null,
       draft?.figure?.error ? el("p", { class: "err" }, [draft.figure.error]) : null,
       draft?.figure?.file ? el("img", {
         class: "figure",
@@ -2065,7 +2075,7 @@ function render() {
     if (numbers[1]) numbers[1].dataset.field = "max";
     if (numbers[2]) numbers[2].dataset.field = "section-words";
     if (numbers[3]) numbers[3].dataset.field = "ratio";
-    if (box) box.dataset.field = "anonymous";
+    if (box && !box.dataset.field) box.dataset.field = "anonymous";
   }
 }
 

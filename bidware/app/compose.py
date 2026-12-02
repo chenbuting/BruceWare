@@ -304,8 +304,10 @@ def _write_node(project: dict[str, Any], node: dict[str, Any], note: str = "") -
             content = ""
             status = "error"
             error = str(exc)
+    short = False
     figure: dict[str, str] = {}
     if status == "success" and (mode is None or mode.get("generate")):
+        content, short = _repair_short(project, node, content, note)
         from app.figure import build_figure
 
         figure = build_figure(project, node, content) or {}
@@ -321,8 +323,49 @@ def _write_node(project: dict[str, Any], node: dict[str, Any], note: str = "") -
             "content": content,
             "status": status,
             "error": error,
+            "short": short,
             "figure": figure,
         },
+    )
+
+
+def _repair_short(project: dict[str, Any], node: dict[str, Any], content: str, note: str) -> tuple[str, bool]:
+    """字数不到配置比例时，只再补写一次。补不成也留下原文。"""
+
+    from app.catalog import writing_options
+
+    options = writing_options()
+    target = int(project.get("section_words") or 0)
+    ratio = int(options.get("repair_ratio") or 0)
+    if not project.get("word_repair") or target <= 0 or ratio <= 0:
+        return content, False
+    minimum = target * ratio // 100
+    if len(content.strip()) >= minimum:
+        return content, False
+    try:
+        longer = complete(_repair_prompt(project, node, content, note)).strip()
+    except ValueError as exc:
+        if str(exc) == phrase("no_model"):
+            raise
+        return content, True
+    text = longer or content
+    return text, len(text.strip()) < minimum
+
+
+def _repair_prompt(project: dict[str, Any], node: dict[str, Any], content: str, note: str) -> str:
+    hide_name = bool(project.get("anonymous")) and str(node.get("attr") or "") == anonymous_attr()
+    anonymous = "这一节不要出现公司名和人员姓名。" if hide_name else "可以写出全局事实里的单位名称。"
+    facts = "\n".join(f"{item['label']}：{item['value']}" for item in store.load_facts(str(project["id"])))
+    return fill_prompt(
+        read_prompt("repair"),
+        title=str(node.get("title") or ""),
+        word_rule=_word_rule(project),
+        missing_rule=_missing_rule(project),
+        anonymous_rule=anonymous,
+        rewrite_note=_rewrite_note(note),
+        credential=_credential(hide_name),
+        facts=facts,
+        content=content,
     )
 
 

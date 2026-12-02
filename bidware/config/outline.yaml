@@ -38,3 +38,4 @@ prompts:
   facts: prompts/facts.txt
   section: prompts/section.txt
   figure: prompts/figure.txt
+  repair: prompts/repair.txt
