@@ -8,6 +8,7 @@ import uuid
 from typing import Any
 
 from docx import Document
+from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Cm, Mm, Pt
 
@@ -505,8 +506,9 @@ def export_docx(project_id: str):
     body_size = int(style.get("body_size_pt") or 12)
     heading_sizes = [int(item) for item in style.get("heading_sizes_pt") or []]
     _apply_font(document.styles["Normal"], font_name, body_size)
-    _apply_page(document, style)
+    _apply_page(document, style, font_name, body_size)
     document.add_heading(str(project.get("name") or "标书"), 0)
+    _add_toc(document, font_name, body_size, len(heading_sizes))
     caption = str(figure_options().get("caption_prefix") or "图")
     side = str(project.get("figure_layout") or "") == "side"
 
@@ -539,7 +541,7 @@ def export_docx(project_id: str):
     return path
 
 
-def _apply_page(document: Document, style: dict[str, Any]) -> None:
+def _apply_page(document: Document, style: dict[str, Any], font_name: str, body_size: int) -> None:
     section = document.sections[0]
     section.page_width = Mm(int(style.get("page_width_mm") or 210))
     section.page_height = Mm(int(style.get("page_height_mm") or 297))
@@ -552,8 +554,100 @@ def _apply_page(document: Document, style: dict[str, Any]) -> None:
     footer = str(style.get("footer") or "").strip()
     if header:
         section.header.paragraphs[0].text = header
+    _add_page_number(section.footer.paragraphs[0], footer, font_name, body_size)
+    _mark_fields_dirty(document)
+
+
+def _add_toc(document: Document, font_name: str, body_size: int, heading_count: int) -> None:
+    """在正文前插入目录域。页码等打开 Word 或 WPS 时按标题计算。"""
+
+    from app.catalog import export_style
+
+    options = export_style()
+    title = str(options.get("toc_title") or "").strip()
+    instruction = str(options.get("toc_instruction") or "")
+    if not title or not instruction.strip():
+        return
+    levels = max(1, heading_count)
+    paragraph = document.add_paragraph(title)
+    for run in paragraph.runs:
+        _set_run_font(run, font_name, body_size)
+    field = document.add_paragraph()
+    _add_field(
+        field,
+        fill_prompt(instruction, levels=str(levels)),
+        str(options.get("toc_placeholder") or ""),
+        font_name,
+        body_size,
+    )
+    document.add_page_break()
+    _mark_fields_dirty(document)
+
+
+def _add_page_number(paragraph, footer: str, font_name: str, body_size: int) -> None:
+    """页脚保留模板里的文字，并加上页码，方便和目录对照。"""
+
+    from app.catalog import export_style
+
+    options = export_style()
+    template = str(options.get("page_number") or "")
+    field = str(options.get("page_field") or "").strip()
     if footer:
-        section.footer.paragraphs[0].text = footer
+        run = paragraph.add_run(footer)
+        _set_run_font(run, font_name, body_size)
+    if "{{page}}" not in template or not field:
+        return
+    if footer:
+        space = paragraph.add_run(" ")
+        _set_run_font(space, font_name, body_size)
+    before, after = template.split("{{page}}", 1)
+    if before:
+        run = paragraph.add_run(before)
+        _set_run_font(run, font_name, body_size)
+    _add_field(paragraph, f" {field} ", "1", font_name, body_size)
+    if after:
+        run = paragraph.add_run(after)
+        _set_run_font(run, font_name, body_size)
+
+
+def _add_field(paragraph, instruction: str, placeholder: str, font_name: str, size: int) -> None:
+    """插入一个 Word 域。打开文档时由 Word 或 WPS 算出结果。"""
+
+    begin = paragraph.add_run()
+    start = OxmlElement("w:fldChar")
+    start.set(qn("w:fldCharType"), "begin")
+    start.set(qn("w:dirty"), "true")
+    begin._r.append(start)
+
+    code = paragraph.add_run()
+    instr = OxmlElement("w:instrText")
+    instr.set(qn("xml:space"), "preserve")
+    instr.text = instruction
+    code._r.append(instr)
+
+    separate = paragraph.add_run()
+    marker = OxmlElement("w:fldChar")
+    marker.set(qn("w:fldCharType"), "separate")
+    separate._r.append(marker)
+
+    shown = paragraph.add_run(placeholder)
+    _set_run_font(shown, font_name, size)
+
+    end = paragraph.add_run()
+    finish = OxmlElement("w:fldChar")
+    finish.set(qn("w:fldCharType"), "end")
+    end._r.append(finish)
+
+
+def _mark_fields_dirty(document: Document) -> None:
+    """标记打开时更新域，目录页码才会算出来。"""
+
+    settings = document.settings.element
+    node = settings.find(qn("w:updateFields"))
+    if node is None:
+        node = OxmlElement("w:updateFields")
+        settings.append(node)
+    node.set(qn("w:val"), "true")
 
 
 def _figure_file(project_id: str, draft: dict[str, Any]):
