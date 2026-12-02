@@ -151,6 +151,7 @@ def writing_options() -> dict[str, Any]:
         "word_max_only": str(raw.get("word_max_only") or ""),
         "word_both": str(raw.get("word_both") or ""),
         "section_words_rule": str(raw.get("section_words_rule") or ""),
+        "section_chars": str(raw.get("section_chars") or ""),
         "rewrite_empty": str(raw.get("rewrite_empty") or ""),
         "rewrite_chars": int(raw.get("rewrite_chars") or 0),
         "repair_note": str(raw.get("repair_note") or ""),

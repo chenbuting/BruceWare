@@ -16,8 +16,27 @@ _lock = threading.Lock()
 _running: set[str] = set()
 
 
+def selected_parse_ids(mode_item_ids: list[str], requested: Any) -> list[str]:
+    """没指定编号就解析这种写法的全部项。指定了就只留其中存在的项，方便失败后单张重试。"""
+
+    allowed: list[str] = []
+    for item_id in mode_item_ids:
+        if item_id not in allowed:
+            allowed.append(item_id)
+    if requested is None:
+        return allowed
+    if not isinstance(requested, list):
+        raise ValueError(phrase("parse_retry_bad"))
+    picked: list[str] = []
+    for item in requested:
+        item_id = str(item or "").strip()
+        if item_id in allowed and item_id not in picked:
+            picked.append(item_id)
+    return picked
+
+
 def start_parse(project_id: str, item_ids: list[str]) -> dict[str, Any]:
-    """开始解析。已经在跑就拒绝，避免两遍一起写。"""
+    """开始解析。已经在跑就拒绝。只传入部分编号时，只重写这几项，其它结果留着。"""
 
     ids = [item_id for item_id in item_ids if parse_item(item_id)]
     if not ids:

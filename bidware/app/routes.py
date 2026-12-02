@@ -22,7 +22,7 @@ from app.extract import ExtractError, allowed_suffixes, extract_text
 from app.reject import add_file as add_reject_file
 from app.reject import delete_finding, export_csv as export_reject_csv, public_check as public_reject
 from app.reject import remove_file as remove_reject_file, save_checks, save_items, set_step, start_extract, start_run
-from app.jobs import start_parse
+from app.jobs import selected_parse_ids, start_parse
 from app.llm import complete
 from app import store
 
@@ -60,6 +60,10 @@ def meta():
             "section_item": cfg.get("section_item") or "",
             "section_field": cfg.get("section_field") or "",
             "max_upload_mb": cfg.get("max_upload_mb") or 0,
+            "phrases": {
+                "parse_retry": phrase("parse_retry"),
+                "parse_retry_started": phrase("parse_retry_started"),
+            },
         }
     )
 
@@ -436,8 +440,8 @@ def remove_file(project_id: str, file_id: str):
 
 
 @router.post("/projects/{project_id}/parse")
-def post_parse(project_id: str):
-    """按这种写法的配置开始解析，页面不需要再勾选。"""
+def post_parse(project_id: str, body: dict[str, Any] | None = Body(default=None)):
+    """按这种写法的配置开始解析。body.item_ids 有值时只重跑这几项。"""
 
     try:
         project = store.get_project(project_id)
@@ -446,11 +450,10 @@ def post_parse(project_id: str):
     mode = mode_by_id(str(project.get("mode") or ""))
     item_ids: list[str] = []
     if mode:
-        for item_id in list(mode["items"]) + list(mode["optional"]):
-            if item_id not in item_ids:
-                item_ids.append(item_id)
+        item_ids.extend(list(mode["items"]) + list(mode["optional"]))
+    requested = None if body is None or "item_ids" not in body else body.get("item_ids")
     try:
-        return ok(start_parse(project_id, item_ids))
+        return ok(start_parse(project_id, selected_parse_ids(item_ids, requested)))
     except ValueError as exc:
         return fail(str(exc))
 

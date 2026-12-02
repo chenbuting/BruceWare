@@ -1246,10 +1246,16 @@ function renderParse(main, current) {
   }
   orderedResults(current).forEach((result) => {
     const failed = result.status === "error";
-    main.append(el("div", { class: "card" }, [
+    main.append(el("div", { class: "card col" }, [
       el("strong", {}, [result.label || itemOf(result.id)?.label || result.id]),
       failed ? el("p", { class: "err" }, [result.error || "这项没解析成"]) : el("pre", {}, [result.content || ""]),
-    ]));
+      failed ? el("button", {
+        class: "btn",
+        type: "button",
+        disabled: running,
+        onclick: () => runParse(current.id, result.id),
+      }, [state.meta?.phrases?.parse_retry || "再解析这项"]) : null,
+    ].filter(Boolean)));
   });
 }
 
@@ -1449,6 +1455,12 @@ async function saveFacts(current, clearDrafts) {
   });
 }
 
+function sectionCharsText(count) {
+  // 和补写时一样，按正文字符数显示，方便对照每小节字数。
+  const template = state.meta?.writing?.section_chars || "（{{count}} 字）";
+  return template.replaceAll("{{count}}", String(count));
+}
+
 function draftLeaves() {
   const found = [];
   const walk = (nodes) => {
@@ -1507,11 +1519,19 @@ function renderDraft(main, current) {
     return;
   }
   main.append(el("div", { class: "split" }, [
-    el("div", { class: "card" }, nodes.map((node) => el("button", {
-      class: node.id === picked?.id ? "btn file-btn active" : "btn file-btn",
-      type: "button",
-      onclick: () => { state.picked = node.id; render(); },
-    }, [node.title || "未命名"]))),
+    el("div", { class: "card" }, nodes.map((node) => {
+      const found = drafts.find((item) => item.id === node.id);
+      const title = node.title || "未命名";
+      return el("button", {
+        class: node.id === picked?.id ? "btn file-btn active" : "btn file-btn",
+        type: "button",
+        style: "white-space:normal;text-align:left;width:100%;margin-bottom:6px",
+        onclick: () => { state.picked = node.id; render(); },
+      }, [
+        title,
+        found ? el("div", { class: "muted" }, [sectionCharsText(String(found.content || "").length)]) : null,
+      ].filter(Boolean));
+    })),
     el("div", { class: "card" }, [
       el("strong", {}, [picked?.title || ""]),
       el("pre", {}, [draft?.content || (draft?.error ? "" : "这一节还没写。")]),
@@ -1748,12 +1768,19 @@ async function removeFile(projectId, fileId) {
   render();
 }
 
-async function runParse(id) {
+async function runParse(id, itemId) {
   state.error = "";
-  state.message = "开始解析。请不要关掉这个程序。";
+  state.message = itemId
+    ? (state.meta?.phrases?.parse_retry_started || "正在重新解析这一项。请不要关掉这个程序。")
+    : "开始解析。请不要关掉这个程序。";
   render();
   try {
-    await api(`/api/projects/${id}/parse`, { method: "POST" });
+    const options = { method: "POST" };
+    if (itemId) {
+      options.headers = { "Content-Type": "application/json" };
+      options.body = JSON.stringify({ item_ids: [itemId] });
+    }
+    await api(`/api/projects/${id}/parse`, options);
     await loadDetail();
   } catch (err) {
     state.message = "";
