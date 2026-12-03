@@ -201,16 +201,20 @@ def _ensure_kb_chunk_columns(engine: Engine) -> None:
 
 
 def _ensure_kb_mind_columns(engine: Engine) -> None:
-    """旧库给图谱原句补上段落标记。没有这张表就等建表。"""
+    """旧库补上段落标记，以及同一个对象的其他叫法。没有表就等建表。"""
 
     inspector = inspect(engine)
-    if "kb_mind_evidence" not in inspector.get_table_names():
-        return
-    cols = {item["name"] for item in inspector.get_columns("kb_mind_evidence")}
-    if "passage_key" in cols:
-        return
-    with engine.begin() as conn:
-        conn.execute(text("ALTER TABLE kb_mind_evidence ADD COLUMN passage_key VARCHAR(40) DEFAULT ''"))
+    names = set(inspector.get_table_names())
+    if "kb_mind_evidence" in names:
+        cols = {item["name"] for item in inspector.get_columns("kb_mind_evidence")}
+        if "passage_key" not in cols:
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE kb_mind_evidence ADD COLUMN passage_key VARCHAR(40) DEFAULT ''"))
+    if "kb_mind_nodes" in names:
+        node_cols = {item["name"] for item in inspector.get_columns("kb_mind_nodes")}
+        if "also_names" not in node_cols:
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE kb_mind_nodes ADD COLUMN also_names TEXT DEFAULT ''"))
 
 
 def _ensure_drive_columns(engine: Engine) -> None:

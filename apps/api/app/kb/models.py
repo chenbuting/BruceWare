@@ -123,6 +123,8 @@ class KbMindNode(Base):
     library_id = Column(Integer, nullable=False, index=True)
     kind = Column(String(20), nullable=False, default="entity")
     name = Column(String(200), nullable=False, default="")
+    # 同一个对象的其他叫法。图上仍是一个点。
+    also_names = Column(Text, nullable=False, default="")
 
 
 class KbMindEdge(Base):

@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import re
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.ai import _post, chat_complete, llm_public, load_llm
 from app.kb.models import KbAsset, KbDocument, KbLibrary, KbMindEdge, KbMindEvidence, KbMindMedia, KbMindNode
+from app.kb.policy import parse_policy
 from app.kb.store import abs_path
 
 _PASSAGE = 1400
@@ -20,6 +22,7 @@ _PASSAGES = 6
 _TEXT_CAP = 9000
 _MEDIA = {".mp3", ".wav", ".m4a", ".mp4", ".webm", ".mpeg", ".mpga", ".ogg", ".flac"}
 _MEDIA_BYTES = 20 * 1024 * 1024
+_PDF_BYTES = 30 * 1024 * 1024
 
 
 def quote_supported(quote: str, source: str) -> bool:
@@ -86,6 +89,10 @@ def document_source(db: Session, row: KbDocument, multimodal: bool) -> str:
 
     parts: list[str] = []
     body = (row.clean_text or row.search_text or "").strip()
+    if multimodal and _is_pdf(row):
+        layout = _pdf_layout_for(row)
+        if layout:
+            body = layout
     if body:
         parts.append(body)
     assets = db.scalars(select(KbAsset).where(KbAsset.document_id == row.id)).all()
@@ -128,6 +135,7 @@ def _prompt(passage: str, known: list[str]) -> list[dict[str, str]]:
             "role": "system",
             "content": (
                 "你在把一段资料收成图谱。按语义理解指代和别称，关系没写明也可以推断。"
+                "和已有名字是同一个对象时，写进 aliases，不要另起一个点。"
                 "每条都必须带上这段正文里真实存在的一句原文。正文里没有依据的不要写。"
                 "只返回 JSON，不要解释。"
             ),
@@ -147,23 +155,190 @@ def _prompt(passage: str, known: list[str]) -> list[dict[str, str]]:
     ]
 
 
-def _node(db: Session, library_id: int, kind: str, name: str) -> KbMindNode | None:
+def plain_name(name: str) -> str:
+    """去掉空白后的名字。空格不同仍算同一个。"""
+
+    return re.sub(r"\s+", "", (name or "").strip()).casefold()
+
+
+def name_groups(aliases: list[dict]) -> list[set[str]]:
+    """库里已经写过的简称和全称。没写就是空，不靠固定词表。"""
+
+    groups: list[set[str]] = []
+    for item in aliases or []:
+        if not isinstance(item, dict):
+            continue
+        names = {plain_name(str(item.get("word") or ""))}
+        names.update(plain_name(str(part)) for part in item.get("means") or [])
+        names.discard("")
+        if len(names) > 1:
+            groups.append(names)
+    return groups
+
+
+def match_existing(name: str, labeled: list[tuple[str, list[str]]], groups: list[set[str]]) -> int | None:
+    """名字对上已有点，或库里的简称对照对上了，就返回那个点。否则返回空。"""
+
+    key = plain_name(name)
+    if not key:
+        return None
+    for index, (title, extras) in enumerate(labeled):
+        have = {plain_name(title)} | {plain_name(part) for part in extras}
+        have.discard("")
+        if key in have:
+            return index
+        for group in groups:
+            if key in group and have & group:
+                return index
+    return None
+
+
+def _is_pdf(row: KbDocument) -> bool:
+    if (row.kind or "") == "pdf":
+        return True
+    return Path(row.file_name or row.title or "").suffix.lower() == ".pdf"
+
+
+def pdf_layout_text(data: bytes) -> str:
+    """按页读 PDF 版面。读不到就空，不改原来的正文。"""
+
+    try:
+        from pypdf import PdfReader
+    except ImportError:
+        return ""
+    try:
+        reader = PdfReader(io.BytesIO(data))
+    except Exception:
+        return ""
+    parts: list[str] = []
+    for index, page in enumerate(reader.pages[:40], start=1):
+        text = ""
+        try:
+            text = page.extract_text(extraction_mode="layout") or ""
+        except Exception:
+            try:
+                text = page.extract_text() or ""
+            except Exception:
+                text = ""
+        text = text.strip()
+        if text:
+            parts.append(f"第{index}页\n{text}")
+    return "\n\n".join(parts)
+
+
+def _pdf_layout_for(row: KbDocument) -> str:
+    """只在深度目录里重读 PDF 原件。文件太大或打不开就跳过。"""
+
+    try:
+        path = abs_path(row.library_id, row.rel_path)
+        if not path.is_file() or path.stat().st_size > _PDF_BYTES:
+            return ""
+        return pdf_layout_text(path.read_bytes())
+    except Exception:
+        return ""
+
+
+def _groups_for(db: Session, library_id: int) -> list[set[str]]:
+    library = db.get(KbLibrary, library_id)
+    if library is None:
+        return []
+    return name_groups(parse_policy(library).get("aliases") or [])
+
+
+def _known_labels(db: Session, library_id: int) -> list[str]:
+    """已经收过的名字，包括同一个点上的其他叫法。"""
+
+    labels: list[str] = []
+    nodes = db.scalars(select(KbMindNode).where(KbMindNode.library_id == library_id)).all()
+    for node in nodes:
+        labels.append(node.name)
+        labels.extend(part.strip() for part in (node.also_names or "").split("\n") if part.strip())
+    return labels[:40]
+
+
+def _remember(node: KbMindNode, *names: str) -> None:
+    """把其他叫法记在同一个点上。"""
+
+    have = [node.name]
+    have.extend(part.strip() for part in (node.also_names or "").split("\n") if part.strip())
+    seen = {plain_name(item) for item in have}
+    for name in names:
+        label = (name or "").strip()[:200]
+        key = plain_name(label)
+        if not label or not key or key in seen or len(have) >= 20:
+            continue
+        have.append(label)
+        seen.add(key)
+    node.also_names = "\n".join(have[1:])
+
+
+def _labeled(nodes: list[KbMindNode]) -> list[tuple[str, list[str]]]:
+    return [
+        (node.name, [part.strip() for part in (node.also_names or "").split("\n") if part.strip()])
+        for node in nodes
+    ]
+
+
+def _node(
+    db: Session,
+    library_id: int,
+    kind: str,
+    name: str,
+    groups: list[set[str]] | None = None,
+) -> KbMindNode | None:
     label = (name or "").strip()[:200]
     if not label:
         return None
-    row = db.scalar(
-        select(KbMindNode).where(
-            KbMindNode.library_id == library_id,
-            KbMindNode.kind == kind,
-            KbMindNode.name == label,
-        )
-    )
-    if row is not None:
-        return row
+    nodes = db.scalars(
+        select(KbMindNode).where(KbMindNode.library_id == library_id, KbMindNode.kind == kind)
+    ).all()
+    hit = match_existing(label, _labeled(nodes), groups or [])
+    if hit is not None:
+        _remember(nodes[hit], label)
+        return nodes[hit]
     row = KbMindNode(library_id=library_id, kind=kind, name=label)
     db.add(row)
     db.flush()
     return row
+
+
+def _merge_nodes(db: Session, keep: KbMindNode, drop: KbMindNode) -> KbMindNode:
+    """两个点是同一个对象时合成一个。原句和关系都挪到留下的那个点上。"""
+
+    if keep.id == drop.id:
+        return keep
+    if drop.id < keep.id:
+        keep, drop = drop, keep
+    _remember(keep, drop.name, *(part for part in (drop.also_names or "").split("\n")))
+    for item in db.scalars(select(KbMindEvidence).where(KbMindEvidence.node_id == drop.id)).all():
+        item.node_id = keep.id
+    edges = db.scalars(
+        select(KbMindEdge).where(or_(KbMindEdge.src_id == drop.id, KbMindEdge.dst_id == drop.id))
+    ).all()
+    for edge in edges:
+        if edge.src_id == drop.id:
+            edge.src_id = keep.id
+        if edge.dst_id == drop.id:
+            edge.dst_id = keep.id
+        if edge.src_id == edge.dst_id:
+            for item in db.scalars(select(KbMindEvidence).where(KbMindEvidence.edge_id == edge.id)).all():
+                item.edge_id = None
+                item.node_id = keep.id
+            db.delete(edge)
+    db.flush()
+    seen: dict[tuple[int, int, str], KbMindEdge] = {}
+    for edge in db.scalars(select(KbMindEdge).where(KbMindEdge.library_id == keep.library_id)).all():
+        key = (edge.src_id, edge.dst_id, edge.relation or "")
+        prev = seen.get(key)
+        if prev is None:
+            seen[key] = edge
+            continue
+        for item in db.scalars(select(KbMindEvidence).where(KbMindEvidence.edge_id == edge.id)).all():
+            item.edge_id = prev.id
+        db.delete(edge)
+    db.delete(drop)
+    db.flush()
+    return keep
 
 
 def passage_stamp(text: str) -> str:
@@ -200,15 +375,17 @@ def _apply_payload(
     source: str,
     payload: dict[str, list],
     passage_key: str,
+    groups: list[set[str]] | None = None,
 ) -> int:
     """把对得上原句的条目写进图谱。返回收下的条数。"""
 
     kept = 0
+    known = groups or []
     for item in payload["entities"]:
         quote = str(item.get("quote") or "")
         if not quote_supported(quote, source):
             continue
-        node = _node(db, library_id, "entity", str(item.get("name") or ""))
+        node = _node(db, library_id, "entity", str(item.get("name") or ""), known)
         if node is None:
             continue
         _evidence(db, library_id, document_id, quote, node.id, None, passage_key)
@@ -217,7 +394,7 @@ def _apply_payload(
         quote = str(item.get("quote") or "")
         if not quote_supported(quote, source):
             continue
-        node = _node(db, library_id, "event", str(item.get("name") or ""))
+        node = _node(db, library_id, "event", str(item.get("name") or ""), known)
         if node is None:
             continue
         _evidence(db, library_id, document_id, quote, node.id, None, passage_key)
@@ -226,21 +403,20 @@ def _apply_payload(
         quote = str(item.get("quote") or "")
         if not quote_supported(quote, source):
             continue
-        left = _node(db, library_id, "entity", str(item.get("name") or ""))
-        right = _node(db, library_id, "entity", str(item.get("same_as") or ""))
-        if left is None or right is None or left.id == right.id:
+        left = _node(db, library_id, "entity", str(item.get("name") or ""), known)
+        right = _node(db, library_id, "entity", str(item.get("same_as") or ""), known)
+        if left is None or right is None:
             continue
-        edge = KbMindEdge(library_id=library_id, src_id=left.id, dst_id=right.id, relation="别称", inferred=1)
-        db.add(edge)
-        db.flush()
-        _evidence(db, library_id, document_id, quote, None, edge.id, passage_key)
+        if left.id != right.id:
+            left = _merge_nodes(db, left, right)
+        _evidence(db, library_id, document_id, quote, left.id, None, passage_key)
         kept += 1
     for item in payload["relations"]:
         quote = str(item.get("quote") or "")
         if not quote_supported(quote, source):
             continue
-        src = _node(db, library_id, "entity", str(item.get("src") or ""))
-        dst = _node(db, library_id, "entity", str(item.get("dst") or ""))
+        src = _node(db, library_id, "entity", str(item.get("src") or ""), known)
+        dst = _node(db, library_id, "entity", str(item.get("dst") or ""), known)
         if src is None or dst is None or src.id == dst.id:
             continue
         edge = KbMindEdge(
@@ -390,10 +566,8 @@ def compile_document(db: Session, row: KbDocument, multimodal: bool) -> dict[str
     if not llm_public().get("has_key"):
         db.commit()
         return {"document_id": row.id, "kept": 0, "skipped": "请先在设置里填写 AI Key"}
-    known = [
-        item.name
-        for item in db.scalars(select(KbMindNode).where(KbMindNode.library_id == row.library_id)).all()
-    ]
+    groups = _groups_for(db, row.library_id)
+    known = _known_labels(db, row.library_id)
     kept = 0
     fresh = {item.passage_key for item in db.scalars(select(KbMindEvidence).where(KbMindEvidence.document_id == row.id)).all()}
     try:
@@ -403,12 +577,9 @@ def compile_document(db: Session, row: KbDocument, multimodal: bool) -> dict[str
                 continue
             raw = chat_complete(_prompt(passage, known), timeout=90)
             payload = parse_mind_payload(raw)
-            kept += _apply_payload(db, row.library_id, row.id, source, payload, mark)
+            kept += _apply_payload(db, row.library_id, row.id, source, payload, mark, groups)
             fresh.add(mark)
-            known = [
-                item.name
-                for item in db.scalars(select(KbMindNode).where(KbMindNode.library_id == row.library_id)).all()
-            ]
+            known = _known_labels(db, row.library_id)
     except ValueError as exc:
         db.rollback()
         return {"document_id": row.id, "kept": 0, "skipped": str(exc)[:200]}
@@ -440,7 +611,10 @@ def graph_view(db: Session, library_id: int) -> dict[str, Any]:
     docs = db.scalars(select(KbDocument).where(KbDocument.library_id == library_id)).all()
     titles = {row.id: row.title or row.file_name or "" for row in docs}
     return {
-        "nodes": [{"id": row.id, "kind": row.kind, "name": row.name} for row in nodes],
+        "nodes": [
+            {"id": row.id, "kind": row.kind, "name": row.name, "also_names": row.also_names or ""}
+            for row in nodes
+        ],
         "edges": [
             {
                 "id": row.id,
@@ -564,8 +738,9 @@ def _save_new_edges(db: Session, library_id: int, library: KbLibrary, source: st
         document_id = _document_for_quote(db, rows, library, quote)
         if document_id is None:
             continue
-        src = _node(db, library_id, "entity", str(item.get("src") or ""))
-        dst = _node(db, library_id, "entity", str(item.get("dst") or ""))
+        groups = _groups_for(db, library_id)
+        src = _node(db, library_id, "entity", str(item.get("src") or ""), groups)
+        dst = _node(db, library_id, "entity", str(item.get("dst") or ""), groups)
         if src is None or dst is None or src.id == dst.id:
             continue
         edge = KbMindEdge(

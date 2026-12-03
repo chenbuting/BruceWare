@@ -171,7 +171,13 @@ def dump_kb(db: Session) -> dict[str, list[dict[str, Any]]]:
             for row in turns
         ],
         "kb_mind_nodes": [
-            {"id": row.id, "library_id": row.library_id, "kind": row.kind or "entity", "name": row.name or ""}
+            {
+                "id": row.id,
+                "library_id": row.library_id,
+                "kind": row.kind or "entity",
+                "name": row.name or "",
+                "also_names": row.also_names or "",
+            }
             for row in mind_nodes
         ],
         "kb_mind_edges": [
@@ -337,6 +343,7 @@ def insert_kb_replace(db: Session, payload: dict[str, Any]) -> dict[str, int]:
             "library_id": _int(item.get("library_id")),
             "kind": str(item.get("kind") or "entity")[:20],
             "name": str(item.get("name") or "")[:200],
+            "also_names": str(item.get("also_names") or ""),
         }
         if item.get("id"):
             fields["id"] = _int(item["id"])
@@ -474,6 +481,7 @@ def insert_kb_merge(db: Session, payload: dict[str, Any]) -> tuple[dict[str, int
             library_id=library_id,
             kind=str(item.get("kind") or "entity")[:20],
             name=str(item.get("name") or "")[:200],
+            also_names=str(item.get("also_names") or ""),
         )
         db.add(row)
         db.flush()

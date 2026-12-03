@@ -156,7 +156,7 @@ export function MindPanel({ libraryId, busy, onBusy, onError, onHint }: Props) {
             disabled={busy || libraryId == null}
             onChange={(event) => void onToggle(event.target.checked)}
           />
-          原生多模态。勾选后，表格、已经识出的图，以及音视频转写进入深度目录。不勾就只读清洗后的正文。
+          原生多模态。勾选后，重新读 PDF 版面，表格、已经识出的图和音视频转写也进入深度目录。不勾就只读清洗后的正文。
         </label>
         <button
           type="button"
@@ -173,6 +173,16 @@ export function MindPanel({ libraryId, busy, onBusy, onError, onHint }: Props) {
         )}
         {picked && graph ? (
           <div className="text-[13px] leading-6">
+            {picked.kind === "node" && graph.nodes.find((node) => node.id === picked.id)?.also_names ? (
+              <p className="text-[var(--muted)]">
+                同一个：
+                {graph.nodes
+                  .find((node) => node.id === picked.id)
+                  ?.also_names?.split("\n")
+                  .filter(Boolean)
+                  .join("、")}
+              </p>
+            ) : null}
             {graph.evidence.filter((item) =>
               picked.kind === "node" ? item.node_id === picked.id : item.edge_id === picked.id,
             ).length ? (

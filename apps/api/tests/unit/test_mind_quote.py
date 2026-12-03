@@ -1,6 +1,14 @@
 """深度目录：没有原句依据的条目不能留下。"""
 
-from app.kb.mind import _transcriptions_url, parse_mind_payload, passage_stamp, quote_supported
+from app.kb.mind import (
+    _transcriptions_url,
+    match_existing,
+    name_groups,
+    parse_mind_payload,
+    passage_stamp,
+    plain_name,
+    quote_supported,
+)
 
 
 def test_quote_must_appear_in_source():
@@ -19,6 +27,15 @@ def test_parse_keeps_only_json_object():
 def test_same_passage_keeps_the_same_stamp():
     assert passage_stamp("同一段") == passage_stamp("同一段")
     assert passage_stamp("同一段") != passage_stamp("另一段")
+
+
+def test_same_object_joins_one_point():
+    assert plain_name("甲 公司") == plain_name("甲公司")
+    groups = name_groups([{"word": "甲", "means": ["甲公司"]}])
+    labeled = [("甲公司", [])]
+    assert match_existing("甲", labeled, groups) == 0
+    assert match_existing("甲 公司", labeled, []) == 0
+    assert match_existing("乙公司", labeled, groups) is None
 
 
 def test_transcription_url_stays_on_the_same_host():
