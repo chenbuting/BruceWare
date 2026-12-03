@@ -17,6 +17,7 @@ from app.kb.models import (
     KbLibrary,
     KbMindEdge,
     KbMindEvidence,
+    KbMindMedia,
     KbMindNode,
     KbSession,
     KbSessionTurn,
@@ -192,6 +193,7 @@ def dump_kb(db: Session) -> dict[str, list[dict[str, Any]]]:
                 "node_id": row.node_id,
                 "edge_id": row.edge_id,
                 "quote": row.quote or "",
+                "passage_key": row.passage_key or "",
             }
             for row in mind_evidence
         ],
@@ -234,6 +236,7 @@ def clear_kb(db: Session) -> None:
     delete_all_fts(db)
     invalidate_vectors()
     db.execute(delete(KbMindEvidence))
+    db.execute(delete(KbMindMedia))
     db.execute(delete(KbMindEdge))
     db.execute(delete(KbMindNode))
     db.execute(delete(KbSessionTurn))
@@ -356,6 +359,7 @@ def insert_kb_replace(db: Session, payload: dict[str, Any]) -> dict[str, int]:
             "node_id": _opt_int(item.get("node_id")),
             "edge_id": _opt_int(item.get("edge_id")),
             "quote": str(item.get("quote") or ""),
+            "passage_key": str(item.get("passage_key") or "")[:40],
         }
         if item.get("id"):
             fields["id"] = _int(item["id"])
@@ -507,6 +511,7 @@ def insert_kb_merge(db: Session, payload: dict[str, Any]) -> tuple[dict[str, int
                 node_id=node_map.get(old_node) if old_node else None,
                 edge_id=edge_map.get(old_edge) if old_edge else None,
                 quote=str(item.get("quote") or ""),
+                passage_key=str(item.get("passage_key") or "")[:40],
             )
         )
     db.flush()

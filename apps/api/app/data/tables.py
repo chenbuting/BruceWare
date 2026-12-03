@@ -38,6 +38,7 @@ _ROW_LOCKS = {
     "kb_mind_nodes": "图谱不要在这里增删。请到知识库的深度目录里整理。",
     "kb_mind_edges": "图谱不要在这里增删。请到知识库的深度目录里整理。",
     "kb_mind_evidence": "图谱不要在这里增删。请到知识库的深度目录里整理。",
+    "kb_mind_media": "音视频转写不要在这里增删。请到知识库的深度目录里整理。",
 }
 
 
@@ -201,6 +202,7 @@ _TABLE_LABELS = {
     "kb_mind_nodes": "图谱节点",
     "kb_mind_edges": "图谱关系",
     "kb_mind_evidence": "图谱原句",
+    "kb_mind_media": "音视频转写",
     "drive_orders": "订单",
     "drive_products": "货品",
 }

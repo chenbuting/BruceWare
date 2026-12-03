@@ -59,6 +59,7 @@ def connect_database(url: str) -> None:
     _ensure_kb_columns(_Db.engine)
     _ensure_kb_asset_columns(_Db.engine)
     _ensure_kb_chunk_columns(_Db.engine)
+    _ensure_kb_mind_columns(_Db.engine)
     _ensure_drive_columns(_Db.engine)
     _backfill_kb_index_state(_Db.engine)
 
@@ -197,6 +198,19 @@ def _ensure_kb_chunk_columns(engine: Engine) -> None:
         return
     with engine.begin() as conn:
         conn.execute(text("ALTER TABLE kb_chunks ADD COLUMN edited INTEGER DEFAULT 0"))
+
+
+def _ensure_kb_mind_columns(engine: Engine) -> None:
+    """旧库给图谱原句补上段落标记。没有这张表就等建表。"""
+
+    inspector = inspect(engine)
+    if "kb_mind_evidence" not in inspector.get_table_names():
+        return
+    cols = {item["name"] for item in inspector.get_columns("kb_mind_evidence")}
+    if "passage_key" in cols:
+        return
+    with engine.begin() as conn:
+        conn.execute(text("ALTER TABLE kb_mind_evidence ADD COLUMN passage_key VARCHAR(40) DEFAULT ''"))
 
 
 def _ensure_drive_columns(engine: Engine) -> None:

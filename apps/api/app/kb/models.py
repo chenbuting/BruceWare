@@ -149,6 +149,20 @@ class KbMindEvidence(Base):
     node_id = Column(Integer, nullable=True, index=True)
     edge_id = Column(Integer, nullable=True, index=True)
     quote = Column(Text, nullable=False, default="")
+    # 这段正文的标记。没变的段不再重跑，只重做变过的段。
+    passage_key = Column(String(40), nullable=False, default="")
+
+
+class KbMindMedia(Base):
+    """音视频转写。只给深度目录用，不写进原来的检索正文。"""
+
+    __tablename__ = "kb_mind_media"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    library_id = Column(Integer, nullable=False, index=True)
+    document_id = Column(Integer, nullable=False, index=True)
+    file_hash = Column(String(64), nullable=False, default="")
+    transcript = Column(Text, nullable=False, default="")
 
 
 class KbSessionTurn(Base):

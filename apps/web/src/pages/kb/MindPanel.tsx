@@ -4,6 +4,75 @@ import { useEffect, useState } from "react";
 import { askKbMind, compileKbMind, fetchKbMind, updateKbMind } from "../../api/client";
 import type { KbMindGraph } from "../../api/types";
 
+type Pick = { kind: "node" | "edge"; id: number };
+
+/** 把点和边画成一张可点击的图。 */
+function MindGraph({
+  graph,
+  picked,
+  onPick,
+}: {
+  graph: KbMindGraph;
+  picked: Pick | null;
+  onPick: (value: Pick) => void;
+}) {
+  const width = 640;
+  const height = 360;
+  const cx = width / 2;
+  const cy = height / 2;
+  const radius = Math.min(cx, cy) - 64;
+  const count = Math.max(graph.nodes.length, 1);
+  const spots = graph.nodes.map((node, index) => {
+    const angle = (Math.PI * 2 * index) / count - Math.PI / 2;
+    return {
+      ...node,
+      x: graph.nodes.length === 1 ? cx : cx + radius * Math.cos(angle),
+      y: graph.nodes.length === 1 ? cy : cy + radius * Math.sin(angle),
+    };
+  });
+  const at = new Map(spots.map((node) => [node.id, node]));
+
+  return (
+    <svg viewBox={`0 0 ${width} ${height}`} className="h-[360px] w-full">
+      {graph.edges.map((edge) => {
+        const src = at.get(edge.src_id);
+        const dst = at.get(edge.dst_id);
+        if (!src || !dst) return null;
+        const active = picked?.kind === "edge" && picked.id === edge.id;
+        const midX = (src.x + dst.x) / 2;
+        const midY = (src.y + dst.y) / 2;
+        return (
+          <g key={edge.id} className="cursor-pointer" onClick={() => onPick({ kind: "edge", id: edge.id })}>
+            <line
+              x1={src.x}
+              y1={src.y}
+              x2={dst.x}
+              y2={dst.y}
+              stroke={active ? "var(--text)" : "var(--line)"}
+              strokeWidth={active ? 2.5 : 1.2}
+            />
+            <text x={midX} y={midY} textAnchor="middle" fontSize="11" fill="var(--muted)">
+              {edge.relation}
+              {edge.inferred ? "（推断）" : ""}
+            </text>
+          </g>
+        );
+      })}
+      {spots.map((node) => {
+        const active = picked?.kind === "node" && picked.id === node.id;
+        return (
+          <g key={node.id} className="cursor-pointer" onClick={() => onPick({ kind: "node", id: node.id })}>
+            <circle cx={node.x} cy={node.y} r={active ? 18 : 14} fill="transparent" stroke="var(--text)" />
+            <text x={node.x} y={node.y + 28} textAnchor="middle" fontSize="12" fill="var(--text)">
+              {node.name}
+            </text>
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
 type Props = {
   libraryId: number | null;
   busy: boolean;
@@ -16,6 +85,7 @@ export function MindPanel({ libraryId, busy, onBusy, onError, onHint }: Props) {
   const [graph, setGraph] = useState<KbMindGraph | null>(null);
   const [question, setQuestion] = useState("");
   const [answer, setAnswer] = useState("");
+  const [picked, setPicked] = useState<Pick | null>(null);
 
   useEffect(() => {
     if (libraryId == null) {
@@ -75,8 +145,6 @@ export function MindPanel({ libraryId, busy, onBusy, onError, onHint }: Props) {
     }
   }
 
-  const names = new Map((graph?.nodes || []).map((node) => [node.id, node.name]));
-
   return (
     <section className="flex min-h-0 flex-1 flex-col overflow-auto px-6 py-5">
       <div className="mx-auto flex w-full max-w-[760px] flex-col gap-4">
@@ -88,7 +156,7 @@ export function MindPanel({ libraryId, busy, onBusy, onError, onHint }: Props) {
             disabled={busy || libraryId == null}
             onChange={(event) => void onToggle(event.target.checked)}
           />
-          原生多模态。勾选后，表格和已经识出的图也进入深度目录。不勾就只读清洗后的正文。
+          原生多模态。勾选后，表格、已经识出的图，以及音视频转写进入深度目录。不勾就只读清洗后的正文。
         </label>
         <button
           type="button"
@@ -98,18 +166,29 @@ export function MindPanel({ libraryId, busy, onBusy, onError, onHint }: Props) {
         >
           整理深度目录
         </button>
-        <div className="text-[13px] leading-6">
-          {(graph?.edges || []).length ? (
-            graph?.edges.map((edge) => (
-              <p key={edge.id}>
-                {names.get(edge.src_id) || "未命名"} — {edge.relation} — {names.get(edge.dst_id) || "未命名"}
-                {edge.inferred ? "（推断）" : ""}
-              </p>
-            ))
-          ) : (
-            <p className="text-[var(--muted)]">还没有关系。整理之后会出现在这里。</p>
-          )}
-        </div>
+        {graph?.nodes.length ? (
+          <MindGraph graph={graph} picked={picked} onPick={setPicked} />
+        ) : (
+          <p className="text-[13px] text-[var(--muted)]">还没有关系。整理之后会出现在这里。</p>
+        )}
+        {picked && graph ? (
+          <div className="text-[13px] leading-6">
+            {graph.evidence.filter((item) =>
+              picked.kind === "node" ? item.node_id === picked.id : item.edge_id === picked.id,
+            ).length ? (
+              graph.evidence
+                .filter((item) => (picked.kind === "node" ? item.node_id === picked.id : item.edge_id === picked.id))
+                .map((item) => (
+                  <p key={item.id}>
+                    {item.file ? `${item.file}：` : ""}
+                    {item.quote}
+                  </p>
+                ))
+            ) : (
+              <p className="text-[var(--muted)]">这里没有留下原句。</p>
+            )}
+          </div>
+        ) : null}
         <textarea
           className="min-h-[88px] rounded border border-[var(--line)] bg-transparent px-3 py-2 text-[13px]"
           placeholder="只问这张图谱，例如：这两份资料是怎么连上的？"

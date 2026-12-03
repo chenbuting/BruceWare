@@ -2,19 +2,24 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from app.core.ai import chat_complete, llm_public
-from app.kb.models import KbAsset, KbDocument, KbLibrary, KbMindEdge, KbMindEvidence, KbMindNode
+from app.core.ai import _post, chat_complete, llm_public, load_llm
+from app.kb.models import KbAsset, KbDocument, KbLibrary, KbMindEdge, KbMindEvidence, KbMindMedia, KbMindNode
+from app.kb.store import abs_path
 
 _PASSAGE = 1400
 _PASSAGES = 6
 _TEXT_CAP = 9000
+_MEDIA = {".mp3", ".wav", ".m4a", ".mp4", ".webm", ".mpeg", ".mpga", ".ogg", ".flac"}
+_MEDIA_BYTES = 20 * 1024 * 1024
 
 
 def quote_supported(quote: str, source: str) -> bool:
@@ -161,7 +166,21 @@ def _node(db: Session, library_id: int, kind: str, name: str) -> KbMindNode | No
     return row
 
 
-def _evidence(db: Session, library_id: int, document_id: int, quote: str, node_id: int | None, edge_id: int | None) -> None:
+def passage_stamp(text: str) -> str:
+    """一段正文的标记。字没变，标记就不变。"""
+
+    return hashlib.sha256((text or "").encode("utf-8")).hexdigest()[:32]
+
+
+def _evidence(
+    db: Session,
+    library_id: int,
+    document_id: int,
+    quote: str,
+    node_id: int | None,
+    edge_id: int | None,
+    passage_key: str,
+) -> None:
     db.add(
         KbMindEvidence(
             library_id=library_id,
@@ -169,11 +188,19 @@ def _evidence(db: Session, library_id: int, document_id: int, quote: str, node_i
             node_id=node_id,
             edge_id=edge_id,
             quote=(quote or "").strip()[:500],
+            passage_key=passage_key[:40],
         )
     )
 
 
-def _apply_payload(db: Session, library_id: int, document_id: int, source: str, payload: dict[str, list]) -> int:
+def _apply_payload(
+    db: Session,
+    library_id: int,
+    document_id: int,
+    source: str,
+    payload: dict[str, list],
+    passage_key: str,
+) -> int:
     """把对得上原句的条目写进图谱。返回收下的条数。"""
 
     kept = 0
@@ -184,7 +211,7 @@ def _apply_payload(db: Session, library_id: int, document_id: int, source: str, 
         node = _node(db, library_id, "entity", str(item.get("name") or ""))
         if node is None:
             continue
-        _evidence(db, library_id, document_id, quote, node.id, None)
+        _evidence(db, library_id, document_id, quote, node.id, None, passage_key)
         kept += 1
     for item in payload["events"]:
         quote = str(item.get("quote") or "")
@@ -193,7 +220,7 @@ def _apply_payload(db: Session, library_id: int, document_id: int, source: str, 
         node = _node(db, library_id, "event", str(item.get("name") or ""))
         if node is None:
             continue
-        _evidence(db, library_id, document_id, quote, node.id, None)
+        _evidence(db, library_id, document_id, quote, node.id, None, passage_key)
         kept += 1
     for item in payload["aliases"]:
         quote = str(item.get("quote") or "")
@@ -206,7 +233,7 @@ def _apply_payload(db: Session, library_id: int, document_id: int, source: str, 
         edge = KbMindEdge(library_id=library_id, src_id=left.id, dst_id=right.id, relation="别称", inferred=1)
         db.add(edge)
         db.flush()
-        _evidence(db, library_id, document_id, quote, None, edge.id)
+        _evidence(db, library_id, document_id, quote, None, edge.id, passage_key)
         kept += 1
     for item in payload["relations"]:
         quote = str(item.get("quote") or "")
@@ -225,7 +252,7 @@ def _apply_payload(db: Session, library_id: int, document_id: int, source: str, 
         )
         db.add(edge)
         db.flush()
-        _evidence(db, library_id, document_id, quote, None, edge.id)
+        _evidence(db, library_id, document_id, quote, None, edge.id, passage_key)
         kept += 1
     return kept
 
@@ -249,12 +276,80 @@ def prune_library(db: Session, library_id: int) -> None:
             db.delete(node)
 
 
+def _transcriptions_url(base_url: str) -> str:
+    """把对话地址换成同一家的语音转写地址。"""
+
+    url = (base_url or "").rstrip("/")
+    if url.endswith("/audio/transcriptions"):
+        return url
+    if url.endswith("/chat/completions"):
+        url = url[: -len("/chat/completions")].rstrip("/")
+    if url.endswith("/v1"):
+        return f"{url}/audio/transcriptions"
+    return f"{url}/v1/audio/transcriptions"
+
+
+def _transcribe_file(path: Path) -> str:
+    """把音视频发给现有的 AI 接口，只要转写文字。"""
+
+    cfg = load_llm()
+    if not cfg["api_key"]:
+        raise ValueError("请先在设置里填写 AI Key")
+    data = path.read_bytes()
+    if len(data) > _MEDIA_BYTES:
+        raise ValueError("音视频超过 20MB，这份先跳过")
+    response = _post(
+        _transcriptions_url(cfg["base_url"]),
+        timeout=120,
+        headers={"Authorization": f"Bearer {cfg['api_key']}"},
+        data={"model": "whisper-1"},
+        files={"file": (path.name, data)},
+        timeout_message="音视频转写超时，这份先跳过",
+    )
+    if response.status_code >= 400:
+        raise ValueError("音视频转写失败，这份先跳过")
+    body = response.json()
+    text = body.get("text") if isinstance(body, dict) else ""
+    return str(text or "").strip()
+
+
+def media_text(db: Session, row: KbDocument) -> tuple[str, str]:
+    """勾了多模态才转写音视频。文字只留给深度目录，不写回检索正文。"""
+
+    suffix = Path(row.file_name or row.title or "").suffix.lower()
+    if suffix not in _MEDIA:
+        return "", ""
+    cached = db.scalars(select(KbMindMedia).where(KbMindMedia.document_id == row.id)).first()
+    digest = (row.file_hash or "")[:64]
+    if cached and cached.file_hash == digest and (cached.transcript or "").strip():
+        return cached.transcript.strip(), ""
+    try:
+        path = abs_path(row.library_id, row.rel_path)
+        if not path.is_file():
+            return "", "找不到音视频原件"
+        text = _transcribe_file(path)
+    except ValueError as exc:
+        return "", str(exc)[:200]
+    except Exception:
+        return "", "音视频转写失败，这份先跳过"
+    if not text:
+        return "", "音视频没有转出文字"
+    if cached is None:
+        cached = KbMindMedia(library_id=row.library_id, document_id=row.id)
+        db.add(cached)
+    cached.file_hash = digest
+    cached.transcript = text[:_TEXT_CAP]
+    db.flush()
+    return cached.transcript, ""
+
+
 def drop_document_graph(db: Session, document_id: int) -> None:
     """删资料时清掉只属于这份的图谱记录。"""
 
     rows = db.scalars(select(KbMindEvidence).where(KbMindEvidence.document_id == document_id)).all()
     libraries = {row.library_id for row in rows}
     db.execute(delete(KbMindEvidence).where(KbMindEvidence.document_id == document_id))
+    db.execute(delete(KbMindMedia).where(KbMindMedia.document_id == document_id))
     for library_id in libraries:
         prune_library(db, library_id)
 
@@ -265,17 +360,33 @@ def drop_library_graph(db: Session, library_id: int) -> None:
     db.execute(delete(KbMindEvidence).where(KbMindEvidence.library_id == library_id))
     db.execute(delete(KbMindEdge).where(KbMindEdge.library_id == library_id))
     db.execute(delete(KbMindNode).where(KbMindNode.library_id == library_id))
+    db.execute(delete(KbMindMedia).where(KbMindMedia.library_id == library_id))
 
 
 def compile_document(db: Session, row: KbDocument, multimodal: bool) -> dict[str, Any]:
-    """重编译一份资料里受影响的点和边。不改这份的正文和切片。"""
+    """只重做变过的段落。没变的点和边留着。不改这份的正文和切片。"""
 
     source = document_source(db, row, multimodal)
-    db.execute(delete(KbMindEvidence).where(KbMindEvidence.document_id == row.id))
+    media_note = ""
+    if multimodal:
+        transcript, media_note = media_text(db, row)
+        if transcript:
+            source = f"{source}\n\n{transcript}".strip()[:_TEXT_CAP]
+    passages = _passages(source)
+    keys = {passage_stamp(part) for part in passages}
+    existing = db.scalars(select(KbMindEvidence).where(KbMindEvidence.document_id == row.id)).all()
+    for item in existing:
+        mark = item.passage_key or ""
+        if mark == "ask" and quote_supported(item.quote, source):
+            continue
+        if mark in keys:
+            continue
+        db.delete(item)
+    db.flush()
     prune_library(db, row.library_id)
     if not source.strip():
         db.commit()
-        return {"document_id": row.id, "kept": 0, "skipped": "没有可用正文"}
+        return {"document_id": row.id, "kept": 0, "skipped": media_note or "没有可用正文"}
     if not llm_public().get("has_key"):
         db.commit()
         return {"document_id": row.id, "kept": 0, "skipped": "请先在设置里填写 AI Key"}
@@ -284,11 +395,16 @@ def compile_document(db: Session, row: KbDocument, multimodal: bool) -> dict[str
         for item in db.scalars(select(KbMindNode).where(KbMindNode.library_id == row.library_id)).all()
     ]
     kept = 0
+    fresh = {item.passage_key for item in db.scalars(select(KbMindEvidence).where(KbMindEvidence.document_id == row.id)).all()}
     try:
-        for passage in _passages(source):
+        for passage in passages:
+            mark = passage_stamp(passage)
+            if mark in fresh:
+                continue
             raw = chat_complete(_prompt(passage, known), timeout=90)
             payload = parse_mind_payload(raw)
-            kept += _apply_payload(db, row.library_id, row.id, source, payload)
+            kept += _apply_payload(db, row.library_id, row.id, source, payload, mark)
+            fresh.add(mark)
             known = [
                 item.name
                 for item in db.scalars(select(KbMindNode).where(KbMindNode.library_id == row.library_id)).all()
@@ -298,7 +414,8 @@ def compile_document(db: Session, row: KbDocument, multimodal: bool) -> dict[str
         return {"document_id": row.id, "kept": 0, "skipped": str(exc)[:200]}
     prune_library(db, row.library_id)
     db.commit()
-    return {"document_id": row.id, "kept": kept, "skipped": ""}
+    skipped = "" if kept or fresh else (media_note or "")
+    return {"document_id": row.id, "kept": kept, "skipped": skipped}
 
 
 def compile_library(db: Session, library: KbLibrary) -> dict[str, Any]:
@@ -320,6 +437,8 @@ def graph_view(db: Session, library_id: int) -> dict[str, Any]:
     evidences = db.scalars(
         select(KbMindEvidence).where(KbMindEvidence.library_id == library_id).order_by(KbMindEvidence.id.asc())
     ).all()
+    docs = db.scalars(select(KbDocument).where(KbDocument.library_id == library_id)).all()
+    titles = {row.id: row.title or row.file_name or "" for row in docs}
     return {
         "nodes": [{"id": row.id, "kind": row.kind, "name": row.name} for row in nodes],
         "edges": [
@@ -339,6 +458,7 @@ def graph_view(db: Session, library_id: int) -> dict[str, Any]:
                 "node_id": row.node_id,
                 "edge_id": row.edge_id,
                 "quote": row.quote,
+                "file": titles.get(row.document_id, ""),
             }
             for row in evidences
         ],
@@ -457,6 +577,6 @@ def _save_new_edges(db: Session, library_id: int, library: KbLibrary, source: st
         )
         db.add(edge)
         db.flush()
-        _evidence(db, library_id, document_id, quote, None, edge.id)
+        _evidence(db, library_id, document_id, quote, None, edge.id, "ask")
         added += 1
     return added
