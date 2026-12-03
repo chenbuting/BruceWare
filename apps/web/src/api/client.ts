@@ -9,6 +9,7 @@ import type {
   KbAskHistoryItem,
   KbAskKind,
   KbAskResult,
+  KbMindGraph,
   KbChunk,
   KbSession,
   KbSessionDetail,
@@ -912,6 +913,31 @@ export function askKbLibrary(
     signal,
     body: askKbBody(question, folderId, onlyFolder, evidenceMode, history, sessionId, askKind, linkEnabled),
   });
+}
+
+export function fetchKbMind(libraryId: number) {
+  return request<KbMindGraph>(`/api/v1/kb/libraries/${libraryId}/mind`);
+}
+
+export function updateKbMind(libraryId: number, multimodal: boolean) {
+  return request<{ multimodal: boolean }>(`/api/v1/kb/libraries/${libraryId}/mind`, {
+    method: "PUT",
+    body: JSON.stringify({ multimodal }),
+  });
+}
+
+export function compileKbMind(libraryId: number) {
+  return request<{ items: { document_id: number; kept: number; skipped: string }[]; multimodal: boolean }>(
+    `/api/v1/kb/libraries/${libraryId}/mind/compile`,
+    { method: "POST" },
+  );
+}
+
+export function askKbMind(libraryId: number, question: string) {
+  return request<{ answer: string; hops: { from?: string; relation?: string; to?: string; quote?: string }[] }>(
+    `/api/v1/kb/libraries/${libraryId}/mind/ask`,
+    { method: "POST", body: JSON.stringify({ question }) },
+  );
 }
 
 export type KbAskStreamEvent =

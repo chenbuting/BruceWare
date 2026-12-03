@@ -369,6 +369,16 @@ export type KbAskResult = {
   hold_images?: boolean;
 };
 
+export type KbMindNode = { id: number; kind: string; name: string };
+export type KbMindEdge = { id: number; src_id: number; dst_id: number; relation: string; inferred: boolean };
+export type KbMindEvidence = { id: number; document_id: number; node_id: number | null; edge_id: number | null; quote: string };
+export type KbMindGraph = {
+  multimodal: boolean;
+  nodes: KbMindNode[];
+  edges: KbMindEdge[];
+  evidence: KbMindEvidence[];
+};
+
 export type KbSession = {
   id: number;
   library_id: number;

@@ -114,6 +114,43 @@ class KbSession(Base):
     updated_at = Column(DateTime, nullable=False, default=datetime.utcnow)
 
 
+class KbMindNode(Base):
+    """图谱上的一个实体或事件。"""
+
+    __tablename__ = "kb_mind_nodes"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    library_id = Column(Integer, nullable=False, index=True)
+    kind = Column(String(20), nullable=False, default="entity")
+    name = Column(String(200), nullable=False, default="")
+
+
+class KbMindEdge(Base):
+    """两个节点之间的一条关系。"""
+
+    __tablename__ = "kb_mind_edges"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    library_id = Column(Integer, nullable=False, index=True)
+    src_id = Column(Integer, nullable=False, index=True)
+    dst_id = Column(Integer, nullable=False, index=True)
+    relation = Column(String(80), nullable=False, default="")
+    inferred = Column(Integer, nullable=False, default=0)
+
+
+class KbMindEvidence(Base):
+    """节点或关系用到的原句。没有原句的记录不会留下。"""
+
+    __tablename__ = "kb_mind_evidence"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    library_id = Column(Integer, nullable=False, index=True)
+    document_id = Column(Integer, nullable=False, index=True)
+    node_id = Column(Integer, nullable=True, index=True)
+    edge_id = Column(Integer, nullable=True, index=True)
+    quote = Column(Text, nullable=False, default="")
+
+
 class KbSessionTurn(Base):
     """一段对话里的一问一答。"""
 

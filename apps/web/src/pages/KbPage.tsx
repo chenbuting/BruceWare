@@ -56,6 +56,7 @@ import { ImageLightbox } from "@/components/ImageLightbox";
 import { ConfirmModal, Modal } from "@/components/Modal";
 import { PdfPreview } from "@/components/PdfPreview";
 import { DocModuleBar, FlowModulePanel, isFlowPane, type DocPane, type FlowPane } from "@/pages/kb/DocModules";
+import { MindPanel } from "@/pages/kb/MindPanel";
 
 const inputClass = "border border-[var(--line)] bg-[var(--paper)] px-2 py-1.5 text-[13px]";
 const btnClass = "border border-[var(--line)] bg-[var(--paper)] px-2.5 py-1.5 text-[13px] disabled:opacity-50";
@@ -134,7 +135,7 @@ type RowMenuItem = {
 };
 
 /** 资料 / 提问 的视图切换，放在工作区头部。 */
-function ViewSwitch({ tab, onChange }: { tab: "files" | "ask"; onChange: (next: "files" | "ask") => void }) {
+function ViewSwitch({ tab, onChange }: { tab: "files" | "ask" | "mind"; onChange: (next: "files" | "ask" | "mind") => void }) {
   return (
     <div className="flex shrink-0 overflow-hidden rounded-md border border-[var(--line)] text-[13px]">
       <button
@@ -150,6 +151,13 @@ function ViewSwitch({ tab, onChange }: { tab: "files" | "ask"; onChange: (next: 
         onClick={() => onChange("ask")}
       >
         提问
+      </button>
+      <button
+        type="button"
+        className={`border-l border-[var(--line)] px-3 py-1 ${tab === "mind" ? "bg-[var(--bg)]" : "text-[var(--muted)] hover:bg-[var(--hover)]"}`}
+        onClick={() => onChange("mind")}
+      >
+        深度
       </button>
     </div>
   );
@@ -636,7 +644,7 @@ export function KbPage() {
   const [wikiSort, setWikiSort] = useState("updated_at");
   const [wikiOrder, setWikiOrder] = useState("desc");
   const [wikiPage, setWikiPage] = useState(1);
-  const [pageTab, setPageTab] = useState<"files" | "ask">("files");
+  const [pageTab, setPageTab] = useState<"files" | "ask" | "mind">("files");
   // 右栏：卷宗（预览）或本轮出处。readerBack 控制「返回出处」。
   const [readerSources, setReaderSources] = useState(false);
   // 右栏出处对应哪一问。不写死最后一问，点哪一问就看哪一问。
@@ -1807,6 +1815,8 @@ export function KbPage() {
                 ) : null}
               </div>
             </section>
+          ) : pageTab === "mind" ? (
+            <MindPanel libraryId={libraryId} busy={busy} onBusy={setBusy} onError={setError} onHint={setHint} />
           ) : (
             <section className="flex min-h-0 flex-1 flex-col">
               <div className="min-h-0 flex-1 overflow-auto px-6 py-5">

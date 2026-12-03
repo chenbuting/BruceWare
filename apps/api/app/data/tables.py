@@ -35,6 +35,9 @@ _ROW_LOCKS = {
     "kb_documents": "资料请到知识库里删除。那里会一起清掉原件、切片和抽出的图。",
     "kb_chunks": "切片不要在这里增删。请到知识库里处理整份资料。",
     "kb_assets": "抽出的图不要在这里增删。请到知识库里处理整份资料。",
+    "kb_mind_nodes": "图谱不要在这里增删。请到知识库的深度目录里整理。",
+    "kb_mind_edges": "图谱不要在这里增删。请到知识库的深度目录里整理。",
+    "kb_mind_evidence": "图谱不要在这里增删。请到知识库的深度目录里整理。",
 }
 
 
@@ -195,6 +198,9 @@ _TABLE_LABELS = {
     "kb_assets": "抽出的图",
     "kb_sessions": "对话",
     "kb_session_turns": "问答",
+    "kb_mind_nodes": "图谱节点",
+    "kb_mind_edges": "图谱关系",
+    "kb_mind_evidence": "图谱原句",
     "drive_orders": "订单",
     "drive_products": "货品",
 }

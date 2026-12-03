@@ -9,7 +9,18 @@ from typing import Any
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from app.kb.models import KbAsset, KbChunk, KbDocument, KbFolder, KbLibrary, KbSession, KbSessionTurn
+from app.kb.models import (
+    KbAsset,
+    KbChunk,
+    KbDocument,
+    KbFolder,
+    KbLibrary,
+    KbMindEdge,
+    KbMindEvidence,
+    KbMindNode,
+    KbSession,
+    KbSessionTurn,
+)
 from app.kb.store import kb_dir, remove_library_dir, write_bytes
 
 
@@ -60,6 +71,9 @@ def dump_kb(db: Session) -> dict[str, list[dict[str, Any]]]:
     assets = db.scalars(select(KbAsset).order_by(KbAsset.id.asc())).all()
     sessions = db.scalars(select(KbSession).order_by(KbSession.id.asc())).all()
     turns = db.scalars(select(KbSessionTurn).order_by(KbSessionTurn.id.asc())).all()
+    mind_nodes = db.scalars(select(KbMindNode).order_by(KbMindNode.id.asc())).all()
+    mind_edges = db.scalars(select(KbMindEdge).order_by(KbMindEdge.id.asc())).all()
+    mind_evidence = db.scalars(select(KbMindEvidence).order_by(KbMindEvidence.id.asc())).all()
     return {
         "kb_libraries": [
             {
@@ -155,6 +169,32 @@ def dump_kb(db: Session) -> dict[str, list[dict[str, Any]]]:
             }
             for row in turns
         ],
+        "kb_mind_nodes": [
+            {"id": row.id, "library_id": row.library_id, "kind": row.kind or "entity", "name": row.name or ""}
+            for row in mind_nodes
+        ],
+        "kb_mind_edges": [
+            {
+                "id": row.id,
+                "library_id": row.library_id,
+                "src_id": row.src_id,
+                "dst_id": row.dst_id,
+                "relation": row.relation or "",
+                "inferred": int(row.inferred or 0),
+            }
+            for row in mind_edges
+        ],
+        "kb_mind_evidence": [
+            {
+                "id": row.id,
+                "library_id": row.library_id,
+                "document_id": row.document_id,
+                "node_id": row.node_id,
+                "edge_id": row.edge_id,
+                "quote": row.quote or "",
+            }
+            for row in mind_evidence
+        ],
     }
 
 
@@ -193,6 +233,9 @@ def clear_kb(db: Session) -> None:
 
     delete_all_fts(db)
     invalidate_vectors()
+    db.execute(delete(KbMindEvidence))
+    db.execute(delete(KbMindEdge))
+    db.execute(delete(KbMindNode))
     db.execute(delete(KbSessionTurn))
     db.execute(delete(KbSession))
     db.execute(delete(KbAsset))
@@ -247,6 +290,9 @@ def insert_kb_replace(db: Session, payload: dict[str, Any]) -> dict[str, int]:
     assets = _as_list(payload.get("kb_assets"))
     sessions = _as_list(payload.get("kb_sessions"))
     turns = _as_list(payload.get("kb_session_turns"))
+    mind_nodes = _as_list(payload.get("kb_mind_nodes"))
+    mind_edges = _as_list(payload.get("kb_mind_edges"))
+    mind_evidence = _as_list(payload.get("kb_mind_evidence"))
     clear_kb(db)
     for item in libraries:
         fields = _library_fields(item)
@@ -283,6 +329,37 @@ def insert_kb_replace(db: Session, payload: dict[str, Any]) -> dict[str, int]:
         if item.get("id"):
             fields["id"] = _int(item["id"])
         db.add(KbSessionTurn(**fields))
+    for item in mind_nodes:
+        fields = {
+            "library_id": _int(item.get("library_id")),
+            "kind": str(item.get("kind") or "entity")[:20],
+            "name": str(item.get("name") or "")[:200],
+        }
+        if item.get("id"):
+            fields["id"] = _int(item["id"])
+        db.add(KbMindNode(**fields))
+    for item in mind_edges:
+        fields = {
+            "library_id": _int(item.get("library_id")),
+            "src_id": _int(item.get("src_id")),
+            "dst_id": _int(item.get("dst_id")),
+            "relation": str(item.get("relation") or "")[:80],
+            "inferred": _int(item.get("inferred")),
+        }
+        if item.get("id"):
+            fields["id"] = _int(item["id"])
+        db.add(KbMindEdge(**fields))
+    for item in mind_evidence:
+        fields = {
+            "library_id": _int(item.get("library_id")),
+            "document_id": _int(item.get("document_id")),
+            "node_id": _opt_int(item.get("node_id")),
+            "edge_id": _opt_int(item.get("edge_id")),
+            "quote": str(item.get("quote") or ""),
+        }
+        if item.get("id"):
+            fields["id"] = _int(item["id"])
+        db.add(KbMindEvidence(**fields))
     db.flush()
     return {"kb_library": len(libraries), "kb_document": len(docs)}
 
@@ -297,6 +374,9 @@ def insert_kb_merge(db: Session, payload: dict[str, Any]) -> tuple[dict[str, int
     assets = _as_list(payload.get("kb_assets"))
     sessions = _as_list(payload.get("kb_sessions"))
     turns = _as_list(payload.get("kb_session_turns"))
+    mind_nodes = _as_list(payload.get("kb_mind_nodes"))
+    mind_edges = _as_list(payload.get("kb_mind_edges"))
+    mind_evidence = _as_list(payload.get("kb_mind_evidence"))
     lib_map: dict[int, int] = {}
     folder_map: dict[int, int] = {}
     doc_map: dict[int, int] = {}
@@ -379,6 +459,56 @@ def insert_kb_merge(db: Session, payload: dict[str, Any]) -> tuple[dict[str, int
         fields = _turn_fields(item)
         fields["session_id"] = session_id
         db.add(KbSessionTurn(**fields))
+    node_map: dict[int, int] = {}
+    edge_map: dict[int, int] = {}
+    for item in mind_nodes:
+        old_id = _int(item.get("id"))
+        library_id = lib_map.get(_int(item.get("library_id")))
+        if library_id is None:
+            continue
+        row = KbMindNode(
+            library_id=library_id,
+            kind=str(item.get("kind") or "entity")[:20],
+            name=str(item.get("name") or "")[:200],
+        )
+        db.add(row)
+        db.flush()
+        if old_id:
+            node_map[old_id] = row.id
+    for item in mind_edges:
+        library_id = lib_map.get(_int(item.get("library_id")))
+        src_id = node_map.get(_int(item.get("src_id")))
+        dst_id = node_map.get(_int(item.get("dst_id")))
+        if library_id is None or src_id is None or dst_id is None:
+            continue
+        row = KbMindEdge(
+            library_id=library_id,
+            src_id=src_id,
+            dst_id=dst_id,
+            relation=str(item.get("relation") or "")[:80],
+            inferred=_int(item.get("inferred")),
+        )
+        db.add(row)
+        db.flush()
+        old_id = _int(item.get("id"))
+        if old_id:
+            edge_map[old_id] = row.id
+    for item in mind_evidence:
+        library_id = lib_map.get(_int(item.get("library_id")))
+        document_id = doc_map.get(_int(item.get("document_id")))
+        if library_id is None or document_id is None:
+            continue
+        old_node = _opt_int(item.get("node_id"))
+        old_edge = _opt_int(item.get("edge_id"))
+        db.add(
+            KbMindEvidence(
+                library_id=library_id,
+                document_id=document_id,
+                node_id=node_map.get(old_node) if old_node else None,
+                edge_id=edge_map.get(old_edge) if old_edge else None,
+                quote=str(item.get("quote") or ""),
+            )
+        )
     db.flush()
     return {"kb_library": len(lib_map), "kb_document": len(doc_map)}, lib_map
 
