@@ -179,11 +179,50 @@ function kindLabel(kind: string) {
   return kind || "未标明";
 }
 
-type ConflictRow = { relation: string; inferred: boolean; quote: string; file: string };
+type ConflictRow = { quote: string; file: string; inferred: boolean };
+type ConflictNote = { quote: string; file: string; relation: string };
+type FactConflict = { key: string; left: string; right: string; same: boolean; relation: string; rows: ConflictRow[]; notes: ConflictNote[] };
+type LabelConflict = { key: string; left: string; right: string; relations: string[]; file: string };
 
-/** 同一对点上有两种以上说法，并列出来，不判断哪句算数。 */
+/** 去掉空白和句号，用来比较两句是不是同一句。 */
+function plainQuote(text: string) {
+  return text.replace(/\s/g, "").replace(/[。！？；]/g, "");
+}
+
+/** 两句不一样的那一段。别的原句如果带上这段，就标在卡片旁边。 */
+function wordingHooks(quotes: string[]) {
+  const texts = quotes.map(plainQuote).filter(Boolean);
+  const hooks: string[] = [];
+  for (let i = 0; i < texts.length; i += 1) {
+    for (let j = i + 1; j < texts.length; j += 1) {
+      const left = texts[i];
+      const right = texts[j];
+      let prefix = 0;
+      while (prefix < left.length && prefix < right.length && left[prefix] === right[prefix]) prefix += 1;
+      let suffix = 0;
+      while (
+        suffix < left.length - prefix &&
+        suffix < right.length - prefix &&
+        left[left.length - 1 - suffix] === right[right.length - 1 - suffix]
+      ) {
+        suffix += 1;
+      }
+      for (const text of [left, right]) {
+        const middle = text.slice(prefix, text.length - suffix);
+        if (!middle) continue;
+        let hook = middle + text.slice(text.length - suffix);
+        if (hook.length < 4) hook = text.slice(Math.max(0, prefix - (4 - hook.length)));
+        if (hook.length >= 4) hooks.push(hook);
+      }
+    }
+  }
+  return [...new Set(hooks)];
+}
+
+/** 同一件事、原句不同，才算要对照的冲突。同一句只是关系名不同，另放。 */
 function conflictGroups(graph: KbMindGraph) {
   const names = new Map(graph.nodes.map((node) => [node.id, node.name]));
+  const community = new Map(graph.nodes.map((node) => [node.id, node.community ?? -1]));
   const buckets = new Map<string, { leftId: number; rightId: number; edges: KbMindGraph["edges"] }>();
   for (const edge of graph.edges) {
     const leftId = Math.min(edge.src_id, edge.dst_id);
@@ -194,31 +233,94 @@ function conflictGroups(graph: KbMindGraph) {
     held.edges.push(edge);
     buckets.set(key, held);
   }
-  const community = new Map(graph.nodes.map((node) => [node.id, node.community ?? -1]));
-  const groups: { key: string; left: string; right: string; same: boolean; rows: ConflictRow[] }[] = [];
+  const facts: FactConflict[] = [];
+  const labels: LabelConflict[] = [];
   for (const [key, bucket] of buckets) {
-    const relations = new Set(bucket.edges.map((edge) => edge.relation));
-    if (relations.size < 2) continue;
+    const left = names.get(bucket.leftId) || "未命名";
+    const right = names.get(bucket.rightId) || "未命名";
     const leftMark = community.get(bucket.leftId) ?? -1;
     const rightMark = community.get(bucket.rightId) ?? -1;
-    groups.push({
-      key,
-      left: names.get(bucket.leftId) || "未命名",
-      right: names.get(bucket.rightId) || "未命名",
-      same: leftMark >= 0 && leftMark === rightMark,
-      rows: bucket.edges.map((edge) => {
+    const same = leftMark >= 0 && leftMark === rightMark;
+    const byRelation = new Map<string, ConflictRow[]>();
+    for (const edge of bucket.edges) {
+      const evidence = graph.evidence.find((item) => item.edge_id === edge.id && item.quote);
+      const row = {
+        quote: evidence?.quote || "",
+        file: evidence?.file || "",
+        inferred: edge.inferred,
+      };
+      const list = byRelation.get(edge.relation) || [];
+      const seen = plainQuote(row.quote);
+      if (list.some((item) => item.quote.replace(/\s/g, "") === seen && item.file === row.file)) continue;
+      list.push(row);
+      byRelation.set(edge.relation, list);
+    }
+    for (const [relation, rows] of byRelation) {
+      const quotes = new Set(rows.map((row) => plainQuote(row.quote)).filter(Boolean));
+      if (quotes.size < 2) continue;
+      const shown = new Set(quotes);
+      const hooks = wordingHooks(rows.map((row) => row.quote));
+      const notes: ConflictNote[] = [];
+      for (const edge of bucket.edges) {
+        if (edge.relation === relation) continue;
         const evidence = graph.evidence.find((item) => item.edge_id === edge.id && item.quote);
-        return {
-          relation: edge.relation,
-          inferred: edge.inferred,
-          quote: evidence?.quote || "",
-          file: evidence?.file || "",
-        };
-      }),
-    });
+        const quote = evidence?.quote || "";
+        const mark = plainQuote(quote);
+        if (!mark || shown.has(mark) || !hooks.some((hook) => mark.includes(hook))) continue;
+        if (notes.some((item) => plainQuote(item.quote) === mark && item.file === (evidence?.file || ""))) continue;
+        notes.push({ quote, file: evidence?.file || "", relation: edge.relation });
+      }
+      facts.push({ key: `${key}-${relation}`, left, right, same, relation, rows, notes });
+    }
+    const relations = [...byRelation.keys()];
+    const quoteSet = new Set(
+      [...byRelation.values()].flat().map((row) => plainQuote(row.quote)).filter(Boolean),
+    );
+    if (relations.length >= 2 && quoteSet.size === 1) {
+      const sample = [...byRelation.values()].flat().find((row) => row.file);
+      labels.push({ key, left, right, relations, file: sample?.file || "" });
+    }
   }
-  groups.sort((left, right) => Number(right.same) - Number(left.same));
-  return groups;
+  facts.sort((left, right) => Number(right.same) - Number(left.same));
+  return { facts, labels };
+}
+
+/** 同一件事的几种原句，左右摊开，不判断哪句算数。 */
+function ConflictCard({ group }: { group: FactConflict }) {
+  return (
+    <article className="rounded-xl border border-[var(--line)] bg-white p-4">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-[15px] font-medium">{group.relation}</p>
+          <p className="mt-1 truncate text-[13px] text-[var(--muted)]">
+            {group.left} · {group.right}
+          </p>
+        </div>
+        <span className="shrink-0 rounded-full border border-[var(--line)] px-2 py-0.5 text-[12px] text-[var(--muted)]">
+          {group.same ? "同一群" : "不在同一群"}
+        </span>
+      </div>
+      <div className={`mt-3 grid gap-3 ${group.rows.length > 1 ? "sm:grid-cols-2" : ""}`}>
+        {group.rows.map((row, index) => (
+          <div key={`${group.key}-${index}`} className="rounded-lg bg-[#f6f5f2] p-3">
+            <p className="text-[12px] text-[var(--muted)]">{row.file || "没有文件名"}</p>
+            <p className="mt-2 text-[14px] leading-6">{row.quote || "没有留下原句。"}</p>
+          </div>
+        ))}
+      </div>
+      {group.notes.length ? (
+        <div className="mt-3 border-t border-[var(--line)] pt-3">
+          <p className="text-[12px] text-[var(--muted)]">旁边还有原句提到了上面的不同写法。不判断哪句算数。</p>
+          {group.notes.map((note, index) => (
+            <p key={`${group.key}-note-${index}`} className="mt-2">
+              <span className="text-[12px] text-[var(--muted)]">{note.file || "没有文件名"} · {note.relation}</span>
+              <span className="mt-1 block leading-6">{note.quote}</span>
+            </p>
+          ))}
+        </div>
+      ) : null}
+    </article>
+  );
 }
 
 /** 会跟着动的关系图。点全部都在，自己散开，有关系的会互相拉住。 */
@@ -653,7 +755,7 @@ export function MindPanel({ libraryId, busy, onBusy, onError, onHint }: Props) {
     list.push(row);
     files.set(row.file, list);
   }
-  const clashes = graph ? conflictGroups(graph) : [];
+  const clashView = graph ? conflictGroups(graph) : { facts: [], labels: [] };
   const kindGroups = new Map<string, KbMindGraph["nodes"]>();
   for (const node of graph?.nodes || []) {
     const key = node.kind || "";
@@ -918,28 +1020,24 @@ export function MindPanel({ libraryId, busy, onBusy, onError, onHint }: Props) {
             </div>
           </div>
         ) : (
-          <div className="max-h-[520px] overflow-auto rounded-xl border border-[var(--line)] bg-white p-4 text-[13px] leading-6">
-            <p className="text-[var(--muted)]">先看同一社区里的不同说法，再看跨了社区的。并列放着，不判断哪句算数。</p>
-            {clashes.length ? (
-              clashes.map((group) => (
-                <div key={group.key} className="mt-3 border-t border-[var(--line)] pt-3">
-                  <p className="font-medium">
-                    {group.left} · {group.right}
-                    <span className="ml-2 text-[12px] font-normal text-[var(--muted)]">{group.same ? "同一社区" : "跨了社区"}</span>
-                  </p>
-                  {group.rows.map((row, index) => (
-                    <p key={`${group.key}-${index}`} className="mt-1 text-[var(--muted)]">
-                      {row.relation}
-                      {row.inferred ? "（推断）" : ""}
-                      {row.file ? ` · ${row.file}` : ""}
-                      {row.quote ? `：${row.quote}` : ""}
-                    </p>
-                  ))}
-                </div>
-              ))
+          <div className="max-h-[520px] space-y-3 overflow-auto text-[13px] leading-6">
+            <p className="text-[var(--muted)]">同一件事，不同资料写得不一样。原句摊开，不判断哪句算数。</p>
+            {clashView.facts.length ? (
+              clashView.facts.map((group) => <ConflictCard key={group.key} group={group} />)
             ) : (
-              <p className="mt-3">没有并列的不同说法。</p>
+              <p>现在没有两份资料对不上的原句。</p>
             )}
+            {clashView.labels.length ? (
+              <div className="text-[12px] text-[var(--muted)]">
+                <p>下面不是两份资料对不上，只是同一句原话写成了两个关系名。</p>
+                {clashView.labels.map((group) => (
+                  <p key={group.key} className="mt-1">
+                    {group.left} · {group.right}：{group.relations.map((name) => `「${name}」`).join("、")}
+                    {group.file ? ` · ${group.file}` : ""}
+                  </p>
+                ))}
+              </div>
+            ) : null}
           </div>
         )}
         <div className="flex items-end gap-2">
