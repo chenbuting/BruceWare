@@ -75,6 +75,7 @@ export type SettingsInfo = {
   database: DatabaseInfo;
   llm: LlmInfo;
   milvus?: MilvusInfo;
+  mind_door?: { enabled: boolean; token: string; url: string };
   files: FilesSettings;
 };
 

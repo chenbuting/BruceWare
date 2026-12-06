@@ -10,6 +10,7 @@ from app.portal.router import router as portal_router
 from app.resume.router import router as resume_router
 from app.files.router import router as files_router
 from app.wardrobe.router import router as wardrobe_router
+from app.kb.mind_link import router as mind_link_router
 from app.kb.router import router as kb_router
 from app.data.router import router as data_router
 from app.drive.router import router as drive_router
@@ -26,6 +27,7 @@ api_router.include_router(resume_router, tags=["简历"])
 api_router.include_router(wardrobe_router, tags=["衣橱"])
 api_router.include_router(files_router, tags=["文件"])
 api_router.include_router(kb_router, tags=["知识库"])
+api_router.include_router(mind_link_router, tags=["深度目录外部口"])
 api_router.include_router(data_router, tags=["数据"])
 api_router.include_router(drive_router, tags=["网盘"])
 api_router.include_router(ask_router, tags=["问数"])

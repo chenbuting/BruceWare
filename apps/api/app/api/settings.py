@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 
 from app.core.ai import chat_complete, clear_embed_fail, embedding_profile, llm_public
 from app.kb.indexing import mark_all_stale
+from app.kb.mind_link import mind_door_public, save_mind_door
 from app.kb.milvus_store import milvus_public, reset_milvus_client
 from app.core.config import describe_database, get_settings, resolve_database_url
 from app.core.generated import (
@@ -69,6 +70,7 @@ def _settings_payload() -> dict[str, Any]:
         },
         "llm": llm_public(),
         "milvus": milvus_public(),
+        "mind_door": mind_door_public(),
         "files": {
             "root": files_root,
             "ready": bool(files_root) and Path(files_root).expanduser().is_dir(),
@@ -156,6 +158,19 @@ class LlmForm(BaseModel):
     milvus_uri: str | None = None
     milvus_token: str = Field(default="", description="留空表示不改原 Milvus 口令")
     milvus_collection: str | None = None
+
+
+class MindDoorForm(BaseModel):
+    enabled: bool = False
+    rotate: bool = False
+
+
+@router.put("/settings/mind-door")
+def update_mind_door(form: MindDoorForm):
+    """打开或关闭深度目录的外部口。不主动去连任何工具。"""
+
+    save_mind_door(form.enabled, form.rotate)
+    return ok(_settings_payload())
 
 
 @router.put("/settings/llm")

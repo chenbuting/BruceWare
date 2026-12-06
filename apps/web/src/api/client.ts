@@ -84,6 +84,13 @@ export function saveDatabase(payload: DatabaseWrite) {
   });
 }
 
+export function saveMindDoor(payload: { enabled: boolean; rotate?: boolean }) {
+  return request<SettingsInfo>("/api/v1/settings/mind-door", {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
+}
+
 export function saveLlm(payload: LlmWrite) {
   return request<SettingsInfo>("/api/v1/settings/llm", {
     method: "PUT",

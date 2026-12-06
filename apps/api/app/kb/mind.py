@@ -18,6 +18,8 @@ from app.kb.policy import parse_policy
 from app.kb.store import abs_path
 
 _PASSAGE = 1400
+# 外面的工具写入时用这个标记。整理时留着，但不算「这段已经由本项目的模型抽过」。
+_TOOL_PASSAGE = "tool"
 _PASSAGES = 6
 _TEXT_CAP = 9000
 _MEDIA = {".mp3", ".wav", ".m4a", ".mp4", ".webm", ".mpeg", ".mpga", ".ogg", ".flac"}
@@ -490,6 +492,142 @@ def _apply_payload(
     return kept
 
 
+def _evidence_held(
+    db: Session,
+    document_id: int,
+    quote: str,
+    node_id: int | None,
+    edge_id: int | None,
+) -> bool:
+    """同一份资料、同一句、同一个点或同一条边，已经有过就不再写。"""
+
+    stmt = select(KbMindEvidence.id).where(
+        KbMindEvidence.document_id == document_id,
+        KbMindEvidence.quote == quote,
+    )
+    if node_id is not None:
+        stmt = stmt.where(KbMindEvidence.node_id == node_id)
+    if edge_id is not None:
+        stmt = stmt.where(KbMindEvidence.edge_id == edge_id)
+    return db.scalar(stmt) is not None
+
+
+def save_tool_graph(db: Session, document_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+    """外面的工具把抽好的关系写进深度目录。不调用本项目设置里的模型。"""
+
+    row = db.get(KbDocument, document_id)
+    if row is None:
+        return {"ok": False, "error": "没有这份资料"}
+    library = db.get(KbLibrary, row.library_id)
+    if library is None:
+        return {"ok": False, "error": "没有这个库"}
+    source = document_source(db, row, mind_multimodal_enabled(library))
+    data = payload if isinstance(payload, dict) else {}
+    groups = _groups_for(db, row.library_id)
+    kept = 0
+    dropped = 0
+
+    def take_node(kind: str, name: str, quote: str) -> None:
+        nonlocal kept, dropped
+        if not quote_supported(quote, source):
+            dropped += 1
+            return
+        node = _node(db, row.library_id, kind, name, groups)
+        if node is None:
+            dropped += 1
+            return
+        text = quote.strip()[:500]
+        if _evidence_held(db, row.id, text, node.id, None):
+            return
+        _evidence(db, row.library_id, row.id, text, node.id, None, _TOOL_PASSAGE)
+        kept += 1
+
+    for item in data.get("entities") or []:
+        if isinstance(item, dict):
+            take_node("entity", str(item.get("name") or ""), str(item.get("quote") or ""))
+    for item in data.get("events") or []:
+        if isinstance(item, dict):
+            take_node("event", str(item.get("name") or ""), str(item.get("quote") or ""))
+    for item in data.get("aliases") or []:
+        if not isinstance(item, dict):
+            continue
+        quote = str(item.get("quote") or "")
+        if not quote_supported(quote, source):
+            dropped += 1
+            continue
+        left = _node(db, row.library_id, "entity", str(item.get("name") or ""), groups)
+        right = _node(db, row.library_id, "entity", str(item.get("same_as") or ""), groups)
+        if left is None or right is None:
+            dropped += 1
+            continue
+        if left.id != right.id:
+            left = _merge_nodes(db, left, right)
+        text = quote.strip()[:500]
+        if not _evidence_held(db, row.id, text, left.id, None):
+            _evidence(db, row.library_id, row.id, text, left.id, None, _TOOL_PASSAGE)
+            kept += 1
+    for item in data.get("relations") or []:
+        if not isinstance(item, dict):
+            continue
+        quote = str(item.get("quote") or "")
+        if not quote_supported(quote, source):
+            dropped += 1
+            continue
+        src = _node(db, row.library_id, "entity", str(item.get("src") or ""), groups)
+        dst = _node(db, row.library_id, "entity", str(item.get("dst") or ""), groups)
+        if src is None or dst is None or src.id == dst.id:
+            dropped += 1
+            continue
+        relation = str(item.get("relation") or "相关")[:80]
+        edge = db.scalar(
+            select(KbMindEdge).where(
+                KbMindEdge.library_id == row.library_id,
+                KbMindEdge.src_id == src.id,
+                KbMindEdge.dst_id == dst.id,
+                KbMindEdge.relation == relation,
+            )
+        )
+        if edge is None:
+            edge = KbMindEdge(
+                library_id=row.library_id,
+                src_id=src.id,
+                dst_id=dst.id,
+                relation=relation,
+                inferred=1 if item.get("inferred") else 0,
+            )
+            db.add(edge)
+            db.flush()
+        text = quote.strip()[:500]
+        if _evidence_held(db, row.id, text, None, edge.id):
+            continue
+        _evidence(db, row.library_id, row.id, text, None, edge.id, _TOOL_PASSAGE)
+        kept += 1
+    prune_library(db, row.library_id)
+    db.commit()
+    return {"ok": True, "document_id": row.id, "library_id": row.library_id, "kept": kept, "dropped": dropped}
+
+
+def graph_context_for_tool(db: Session, library_id: int, question: str) -> dict[str, Any]:
+    """把问句相关的图谱和原句交出去。回答由外面的模型来写，这里不调用本项目的模型。"""
+
+    library = db.get(KbLibrary, library_id)
+    if library is None:
+        return {"ok": False, "error": "没有这个库"}
+    view = graph_view(db, library_id)
+    if not view["nodes"]:
+        return {"ok": True, "library_id": library_id, "graph": "", "sources": "", "note": "目录里还没有内容"}
+    focused, starts = _focus_view(db, library, question, view, mind_limits(library))
+    if not focused["nodes"]:
+        return {"ok": True, "library_id": library_id, "graph": "", "sources": "", "note": "目录里没有对上的人和事"}
+    return {
+        "ok": True,
+        "library_id": library_id,
+        "graph": _graph_text(focused),
+        "sources": _sources_near_graph(db, library, focused, starts),
+        "note": "两种写法都在就并列，不要判断哪句算数。",
+    }
+
+
 def prune_library(db: Session, library_id: int) -> None:
     """丢掉已经没有原句的点和边。还被别的资料用着的留下。"""
 
@@ -610,7 +748,7 @@ def compile_document(db: Session, row: KbDocument, multimodal: bool) -> dict[str
     existing = db.scalars(select(KbMindEvidence).where(KbMindEvidence.document_id == row.id)).all()
     for item in existing:
         mark = item.passage_key or ""
-        if mark == "ask" and quote_supported(item.quote, source):
+        if mark in {"ask", _TOOL_PASSAGE} and quote_supported(item.quote, source):
             continue
         if mark in keys:
             continue

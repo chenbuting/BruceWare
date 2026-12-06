@@ -1,7 +1,7 @@
 import { Folder } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
-import { browseFolders, downloadBackup, fetchSettings, importBackup, saveDatabase, saveFilesRoot, saveFilesSftp, saveLlm, testDatabase, testFilesSftp, testLlm } from "@/api/client";
+import { browseFolders, downloadBackup, fetchSettings, importBackup, saveDatabase, saveFilesRoot, saveFilesSftp, saveLlm, saveMindDoor, testDatabase, testFilesSftp, testLlm } from "@/api/client";
 import type { DatabaseWrite, FolderBrowse, SettingsInfo } from "@/api/types";
 import { Card } from "@/components/Card";
 import { ConfirmModal, Modal } from "@/components/Modal";
@@ -46,6 +46,9 @@ export function SettingsPage() {
   const [hasEmbeddingKey, setHasEmbeddingKey] = useState(false);
   const [milvusUri, setMilvusUri] = useState("");
   const [milvusToken, setMilvusToken] = useState("");
+  const [doorEnabled, setDoorEnabled] = useState(false);
+  const [doorToken, setDoorToken] = useState("");
+  const [doorUrl, setDoorUrl] = useState("");
   const [milvusCollection, setMilvusCollection] = useState("kb_chunks");
   const [hasMilvusToken, setHasMilvusToken] = useState(false);
   const [filesRoot, setFilesRoot] = useState("");
@@ -99,6 +102,9 @@ export function SettingsPage() {
       setLlmImageKey("");
       setLlmEmbeddingKey("");
     }
+    setDoorEnabled(Boolean(data.mind_door?.enabled));
+    setDoorToken(data.mind_door?.token || "");
+    setDoorUrl(data.mind_door?.url || "");
     setMilvusUri(data.milvus?.uri || "");
     setMilvusCollection(data.milvus?.collection || "kb_chunks");
     setHasMilvusToken(Boolean(data.milvus?.has_token));
@@ -753,6 +759,72 @@ export function SettingsPage() {
                     <span className="mb-1 block text-[var(--muted)]">口令{hasMilvusToken ? "（已保存，不改请留空）" : ""}</span>
                     <input className={inputClass} type="password" value={milvusToken} onChange={(e) => setMilvusToken(e.target.value)} placeholder="没有就留空" />
                   </label>
+                </div>
+              </div>
+              <div className="mt-4 rounded-md border border-[var(--line)] px-3 py-3">
+                <p className="text-[14px] font-semibold">外部工具接入深度目录</p>
+                <p className="mt-1 text-[13px] leading-6 text-[var(--muted)]">
+                  默认关闭。打开后，把地址和口令填到你要用的工具里。本平台不会自己去连 Cursor 或其他工具。关掉后外面就进不来。网页里的整理和提问仍用上面的模型。
+                </p>
+                <label className="mt-3 flex items-center gap-2">
+                  <input type="checkbox" checked={doorEnabled} onChange={(e) => setDoorEnabled(e.target.checked)} />
+                  允许外部工具读写深度目录
+                </label>
+                {doorEnabled ? (
+                  <div className="mt-3 grid gap-3">
+                    <label>
+                      <span className="mb-1 block text-[var(--muted)]">地址</span>
+                      <input className={inputClass} readOnly value={doorUrl} />
+                    </label>
+                    <label>
+                      <span className="mb-1 block text-[var(--muted)]">口令</span>
+                      <input className={inputClass} readOnly value={doorToken} />
+                    </label>
+                  </div>
+                ) : null}
+                <div className="mt-3 flex gap-3">
+                  <button
+                    type="button"
+                    className="border border-[var(--line)] bg-[var(--paper)] px-3 py-1.5 disabled:opacity-50"
+                    disabled={busy}
+                    onClick={() => {
+                      setBusy(true);
+                      setError("");
+                      setHint("");
+                      saveMindDoor({ enabled: doorEnabled })
+                        .then((data) => {
+                          setInfo(data);
+                          applyForm(data);
+                          setHint(doorEnabled ? "外部口已打开" : "外部口已关闭");
+                        })
+                        .catch((err: Error) => setError(err.message))
+                        .finally(() => setBusy(false));
+                    }}
+                  >
+                    保存外部口
+                  </button>
+                  {doorEnabled ? (
+                    <button
+                      type="button"
+                      className="border border-[var(--line)] bg-[var(--paper)] px-3 py-1.5 disabled:opacity-50"
+                      disabled={busy}
+                      onClick={() => {
+                        setBusy(true);
+                        setError("");
+                        setHint("");
+                        saveMindDoor({ enabled: true, rotate: true })
+                          .then((data) => {
+                            setInfo(data);
+                            applyForm(data);
+                            setHint("已换新口令，旧的不能再用");
+                          })
+                          .catch((err: Error) => setError(err.message))
+                          .finally(() => setBusy(false));
+                      }}
+                    >
+                      换一把口令
+                    </button>
+                  ) : null}
                 </div>
               </div>
               <div className="mt-5 flex gap-3">
