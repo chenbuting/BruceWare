@@ -640,8 +640,14 @@ def graph_view(db: Session, library_id: int) -> dict[str, Any]:
 
 
 def _graph_text(view: dict[str, Any]) -> str:
+    """把点和边收成一段文字。别的叫法放在前面，推理时能当成同一个对象。"""
+
     names = {item["id"]: item["name"] for item in view["nodes"]}
     lines = []
+    for node in view["nodes"]:
+        also = "、".join(part.strip() for part in (node.get("also_names") or "").splitlines() if part.strip())
+        if also:
+            lines.append(f"{node['name']} 也叫 {also}")
     for edge in view["edges"]:
         lines.append(
             f"{names.get(edge['src_id'], '')} —{edge['relation']}— {names.get(edge['dst_id'], '')}"
@@ -649,6 +655,78 @@ def _graph_text(view: dict[str, Any]) -> str:
     for item in view["evidence"]:
         lines.append(f"原句：{item['quote']}")
     return "\n".join(lines)[:12000]
+
+
+def _names_on_graph(view: dict[str, Any]) -> list[str]:
+    """图谱上已经有的名字。用来在正文里找它们附近的原句。"""
+
+    names: list[str] = []
+    seen: set[str] = set()
+    for node in view["nodes"]:
+        parts = [str(node.get("name") or "")]
+        parts.extend(str(node.get("also_names") or "").splitlines())
+        for part in parts:
+            name = part.strip()
+            key = re.sub(r"\s+", "", name).casefold()
+            if len(key) < 2 or key in seen:
+                continue
+            seen.add(key)
+            names.append(name)
+    return names
+
+
+def _windows_for(text: str, names: list[str], limit: int = 1800) -> str:
+    """每个名字附近留一段。离得近的并成一段。"""
+
+    ranges: list[tuple[int, int]] = []
+    for name in names:
+        start = 0
+        found = 0
+        while found < 2:
+            pos = text.find(name, start)
+            if pos < 0:
+                break
+            ranges.append((max(0, pos - 80), min(len(text), pos + 900)))
+            start = pos + max(len(name), 1)
+            found += 1
+    if not ranges:
+        return ""
+    ranges.sort()
+    merged: list[tuple[int, int]] = []
+    for begin, end in ranges:
+        if merged and begin <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((begin, end))
+    pieces = [text[begin:end].strip() for begin, end in merged if text[begin:end].strip()]
+    return "\n".join(pieces)[:limit]
+
+
+def _sources_near_graph(db: Session, library: KbLibrary, view: dict[str, Any]) -> str:
+    """只摘图谱上这些名字附近的正文，给补隐藏关联用。不走原来的检索。"""
+
+    names = _names_on_graph(view)
+    if not names:
+        return ""
+    multimodal = mind_multimodal_enabled(library)
+    rows = db.scalars(
+        select(KbDocument)
+        .where(KbDocument.library_id == library.id, KbDocument.disabled == 0)
+        .order_by(KbDocument.id.asc())
+    ).all()
+    parts: list[str] = []
+    total = 0
+    for row in rows:
+        text = document_source(db, row, multimodal)
+        chunk = _windows_for(text, names)
+        if not chunk:
+            continue
+        block = f"【{row.title or row.file_name or '未命名'}】\n{chunk}"
+        if total + len(block) > 7000:
+            break
+        parts.append(block)
+        total += len(block)
+    return "\n\n".join(parts)
 
 
 def ask_graph(db: Session, library: KbLibrary, question: str) -> dict[str, Any]:
@@ -660,26 +738,34 @@ def ask_graph(db: Session, library: KbLibrary, question: str) -> dict[str, Any]:
         return {"answer": "目录里还没有内容。请先整理深度目录。", "hops": []}
     if not llm_public().get("has_key"):
         return {"answer": "请先在设置里填写 AI Key。", "hops": []}
+    near = _sources_near_graph(db, library, view)
     messages = [
         {
             "role": "system",
             "content": (
-                "你只根据给出的图谱回答。可以沿关系多跳，再把几跳合成结论。"
+                "你沿图谱回答。先把同一个对象的不同叫法当成同一个，再沿关系多跳，把几跳合成结论。"
+                "问句只说了大类、没点名是哪一种时，把对得上的几种按原文叫法分成几跳，不要用一种顶替另一种，也不要只挑一个。"
                 "图谱里没有现成的边时，只有下面正文里真有原句，才可以补一条隐藏关联。"
+                "原文里写了就要写进答案，不要因为像个人信息就整段不说。"
                 "两种写法都在就并列，不要判断哪句算数。"
                 "只返回 JSON：{\"answer\":\"\",\"hops\":[{\"from\":\"\",\"relation\":\"\",\"to\":\"\",\"quote\":\"\"}],"
                 "\"new_edges\":[{\"src\":\"\",\"dst\":\"\",\"relation\":\"\",\"quote\":\"\"}]}"
             ),
         },
-        {"role": "user", "content": f"问题：{question}\n\n图谱：\n{_graph_text(view)}"},
+        {
+            "role": "user",
+            "content": (
+                f"问题：{question}\n\n图谱：\n{_graph_text(view)}"
+                + (f"\n\n正文：\n{near}" if near else "")
+            ),
+        },
     ]
     try:
         raw = chat_complete(messages, timeout=90)
     except ValueError as exc:
         return {"answer": str(exc)[:200], "hops": []}
     answer, hops, new_edges = _read_answer(raw)
-    sources = _library_sources(db, library)
-    added = _save_new_edges(db, library.id, library, sources, new_edges)
+    added = _save_new_edges(db, library.id, library, new_edges)
     if added:
         db.commit()
     if not answer:
@@ -703,17 +789,6 @@ def _read_answer(raw: str) -> tuple[str, list[dict], list[dict]]:
     return str(data.get("answer") or "").strip(), hops, _dicts(data.get("new_edges"))
 
 
-def _library_sources(db: Session, library: KbLibrary) -> str:
-    multimodal = mind_multimodal_enabled(library)
-    rows = db.scalars(select(KbDocument).where(KbDocument.library_id == library.id, KbDocument.disabled == 0)).all()
-    parts = []
-    for row in rows[:12]:
-        text = document_source(db, row, multimodal)
-        if text:
-            parts.append(text[:1500])
-    return "\n".join(parts)
-
-
 def _document_for_quote(db: Session, rows: list[KbDocument], library: KbLibrary, quote: str) -> int | None:
     """隐藏关联记在原句真正所在的那份资料上。"""
 
@@ -724,8 +799,8 @@ def _document_for_quote(db: Session, rows: list[KbDocument], library: KbLibrary,
     return None
 
 
-def _save_new_edges(db: Session, library_id: int, library: KbLibrary, source: str, edges: list[dict]) -> int:
-    """提问时补上的隐藏关联。原句对不上就不收。"""
+def _save_new_edges(db: Session, library_id: int, library: KbLibrary, edges: list[dict]) -> int:
+    """提问时补上的隐藏关联。原句对不上整份资料就不收。"""
 
     added = 0
     rows = db.scalars(select(KbDocument).where(KbDocument.library_id == library_id)).all()
@@ -733,8 +808,6 @@ def _save_new_edges(db: Session, library_id: int, library: KbLibrary, source: st
         return 0
     for item in edges:
         quote = str(item.get("quote") or "")
-        if not quote_supported(quote, source):
-            continue
         document_id = _document_for_quote(db, rows, library, quote)
         if document_id is None:
             continue
