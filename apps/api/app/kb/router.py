@@ -2920,7 +2920,7 @@ class MindIn(BaseModel):
     multimodal: bool | None = None
     hops: int | None = None
     starts: int | None = None
-    nodes: int | None = None
+    node_cap: int | None = None
     name_len: int | None = None
     question: str = ""
 
@@ -2951,9 +2951,9 @@ def update_mind(library_id: int, body: MindIn, db: Session = Depends(get_db)):
         return fail("这个库不存在", 404)
     if body.multimodal is not None:
         set_mind_multimodal(lib, body.multimodal)
-    if body.hops is not None or body.starts is not None or body.nodes is not None or body.name_len is not None:
-        set_mind_limits(lib, hops=body.hops, starts=body.starts, nodes=body.nodes, name_len=body.name_len)
-    if body.multimodal is not None or any(item is not None for item in (body.hops, body.starts, body.nodes, body.name_len)):
+    if body.hops is not None or body.starts is not None or body.node_cap is not None or body.name_len is not None:
+        set_mind_limits(lib, hops=body.hops, starts=body.starts, node_cap=body.node_cap, name_len=body.name_len)
+    if body.multimodal is not None or any(item is not None for item in (body.hops, body.starts, body.node_cap, body.name_len)):
         db.commit()
     saved = {"multimodal": mind_multimodal_enabled(lib)}
     saved.update(mind_limits(lib))

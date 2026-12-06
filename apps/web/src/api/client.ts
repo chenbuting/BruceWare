@@ -921,9 +921,9 @@ export function fetchKbMind(libraryId: number) {
 
 export function updateKbMind(
   libraryId: number,
-  body: { multimodal?: boolean; hops?: number; starts?: number; nodes?: number; name_len?: number },
+  body: { multimodal?: boolean; hops?: number; starts?: number; node_cap?: number; name_len?: number },
 ) {
-  return request<{ multimodal: boolean; hops: number; starts: number; nodes: number; name_len: number }>(
+  return request<{ multimodal: boolean; hops: number; starts: number; node_cap: number; name_len: number }>(
     `/api/v1/kb/libraries/${libraryId}/mind`,
     { method: "PUT", body: JSON.stringify(body) },
   );

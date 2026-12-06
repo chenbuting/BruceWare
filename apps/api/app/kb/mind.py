@@ -102,7 +102,8 @@ def mind_limits(row: KbLibrary) -> dict[str, int]:
     return {
         "hops": _limit_number(data.get("mind_hops"), 3, 1, 8),
         "starts": _limit_number(data.get("mind_starts"), 8, 1, 30),
-        "nodes": _limit_number(data.get("mind_nodes"), 40, 1, 200),
+        # 叫 node_cap，不能叫 nodes。nodes 是图谱上的点，同名会把点名单盖掉。
+        "node_cap": _limit_number(data.get("mind_nodes"), 40, 1, 200),
         "name_len": _limit_number(data.get("mind_name_len"), 2, 1, 6),
     }
 
@@ -111,7 +112,7 @@ def set_mind_limits(
     row: KbLibrary,
     hops: int | None = None,
     starts: int | None = None,
-    nodes: int | None = None,
+    node_cap: int | None = None,
     name_len: int | None = None,
 ) -> None:
     """只改填了的那几项，其它附加记录不动。"""
@@ -121,8 +122,8 @@ def set_mind_limits(
         data["mind_hops"] = _limit_number(hops, 3, 1, 8)
     if starts is not None:
         data["mind_starts"] = _limit_number(starts, 8, 1, 30)
-    if nodes is not None:
-        data["mind_nodes"] = _limit_number(nodes, 40, 1, 200)
+    if node_cap is not None:
+        data["mind_nodes"] = _limit_number(node_cap, 40, 1, 200)
     if name_len is not None:
         data["mind_name_len"] = _limit_number(name_len, 2, 1, 6)
     row.extra = json.dumps(data, ensure_ascii=False)
@@ -934,7 +935,7 @@ def _focus_view(
     """从问句对上的点出发，沿关系再走指定的步数。只留下这几步里的点、线和原句。"""
 
     start_limit = limits["starts"]
-    node_limit = limits["nodes"]
+    node_limit = limits["node_cap"]
     min_len = limits["name_len"]
     starts = _start_ids(question, view, start_limit, min_len) or _starts_beside_question(
         db, library, question, view, start_limit, min_len

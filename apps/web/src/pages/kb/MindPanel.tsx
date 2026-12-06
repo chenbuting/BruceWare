@@ -6,6 +6,46 @@ import type { KbMindGraph } from "../../api/types";
 
 type Pick = { kind: "node" | "edge"; id: number };
 
+type MindHop = { from?: string; relation?: string; to?: string; quote?: string };
+
+type MindReply = { text: string; hops: MindHop[] };
+
+/** 深度提问的回答：正文和每一跳分开，避免挤成一整段。 */
+function MindReplyView({ reply }: { reply: MindReply }) {
+  const parts = reply.text
+    .split(/\n+/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+  const hops = reply.hops.filter((hop) => hop.from || hop.relation || hop.to || hop.quote);
+  if (!parts.length && !hops.length) return null;
+  return (
+    <div className="rounded-xl border border-[var(--line)] bg-white px-4 py-3 text-[13px] leading-7">
+      {parts.map((part, index) => (
+        <p key={index} className={index ? "mt-2" : ""}>
+          {part}
+        </p>
+      ))}
+      {hops.length ? (
+        <div className={parts.length ? "mt-3 border-t border-[var(--line)] pt-3" : ""}>
+          <p className="text-[12px] text-[var(--muted)]">怎么连上的</p>
+          <ol className="mt-2 flex flex-col gap-2">
+            {hops.map((hop, index) => (
+              <li key={index} className="rounded bg-[var(--hover)] px-3 py-2 leading-6">
+                <p>
+                  {hop.from || "?"}
+                  <span className="text-[var(--muted)]">{hop.relation ? ` → ${hop.relation} → ` : " → "}</span>
+                  {hop.to || "?"}
+                </p>
+                {hop.quote ? <p className="mt-1 text-[12px] text-[var(--muted)]">原句：{hop.quote}</p> : null}
+              </li>
+            ))}
+          </ol>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 type Spot = {
   id: number;
   name: string;
@@ -388,8 +428,12 @@ type Props = {
 export function MindPanel({ libraryId, busy, onBusy, onError, onHint }: Props) {
   const [graph, setGraph] = useState<KbMindGraph | null>(null);
   const [question, setQuestion] = useState("");
-  const [answer, setAnswer] = useState("");
+  const [reply, setReply] = useState<MindReply | null>(null);
   const [picked, setPicked] = useState<Pick | null>(null);
+
+  useEffect(() => {
+    setReply(null);
+  }, [libraryId]);
 
   useEffect(() => {
     if (libraryId == null) {
@@ -431,7 +475,7 @@ export function MindPanel({ libraryId, busy, onBusy, onError, onHint }: Props) {
     }
   }
 
-  async function onLimit(key: "hops" | "starts" | "nodes" | "name_len", value: number, low: number, high: number) {
+  async function onLimit(key: "hops" | "starts" | "node_cap" | "name_len", value: number, low: number, high: number) {
     if (libraryId == null || !Number.isFinite(value)) return;
     const next = Math.min(high, Math.max(low, Math.round(value)));
     setGraph((prev) => (prev ? { ...prev, [key]: next } : prev));
@@ -449,10 +493,7 @@ export function MindPanel({ libraryId, busy, onBusy, onError, onHint }: Props) {
     onError("");
     try {
       const result = await askKbMind(libraryId, question.trim(), graph?.hops || 3);
-      const hops = result.hops
-        .map((hop) => [hop.from, hop.relation, hop.to, hop.quote].filter(Boolean).join(" "))
-        .filter(Boolean);
-      setAnswer([result.answer, ...hops].filter(Boolean).join("\n"));
+      setReply({ text: result.answer || "", hops: result.hops || [] });
       setGraph(await fetchKbMind(libraryId));
     } catch (err) {
       onError(err instanceof Error ? err.message : "没问成");
@@ -514,9 +555,9 @@ export function MindPanel({ libraryId, busy, onBusy, onError, onHint }: Props) {
                 min={1}
                 max={200}
                 className="h-7 w-16 rounded border border-[var(--line)] bg-transparent px-2"
-                value={graph?.nodes ?? 40}
+                value={graph?.node_cap ?? 40}
                 disabled={busy || libraryId == null}
-                onChange={(event) => void onLimit("nodes", Number(event.target.value), 1, 200)}
+                onChange={(event) => void onLimit("node_cap", Number(event.target.value), 1, 200)}
               />
               个点
             </span>
@@ -557,6 +598,9 @@ export function MindPanel({ libraryId, busy, onBusy, onError, onHint }: Props) {
         >
           整理深度目录
         </button>
+        <p className="text-[12px] text-[var(--muted)]">
+          新加或改过的资料，点一次即可。没变的段落会跳过，不用从头重做。删掉的资料会自动从这张图拿掉。
+        </p>
         {graph?.nodes.length ? (
           <div className="flex h-[560px] gap-3">
             <div className="relative min-w-0 flex-1 overflow-hidden rounded-xl border border-[var(--line)] bg-white">
@@ -625,7 +669,7 @@ export function MindPanel({ libraryId, busy, onBusy, onError, onHint }: Props) {
         >
           深度提问
         </button>
-        {answer ? <pre className="whitespace-pre-wrap text-[13px] leading-6">{answer}</pre> : null}
+        {reply ? <MindReplyView reply={reply} /> : null}
       </div>
     </section>
   );

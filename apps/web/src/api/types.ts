@@ -391,7 +391,7 @@ export type KbMindGraph = {
   multimodal: boolean;
   hops?: number;
   starts?: number;
-  nodes?: number;
+  node_cap?: number;
   name_len?: number;
   nodes: KbMindNode[];
   edges: KbMindEdge[];
