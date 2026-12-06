@@ -653,6 +653,7 @@ export function KbPage() {
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<"basic" | "answer" | "index" | "vision" | "wiki" | "audit" | "summary">("basic");
   const [railOpen, setRailOpen] = useState(false);
+  const [railCollapsed, setRailCollapsed] = useState(false);
 
   const library = libraries.find((item) => item.id === libraryId) || null;
   libraryIdRef.current = libraryId;
@@ -1440,6 +1441,9 @@ export function KbPage() {
         <button type="button" className={`${btnClass} md:hidden`} onClick={() => setRailOpen(true)}>
           范围
         </button>
+        <button type="button" className={`${btnClass} hidden md:inline-flex`} onClick={() => setRailCollapsed((value) => !value)}>
+          {railCollapsed ? "展开侧栏" : "收起侧栏"}
+        </button>
         <div className="ml-auto flex items-center gap-2">
           {indexPending > 0 ? (
             <button
@@ -1497,12 +1501,15 @@ export function KbPage() {
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         {railOpen ? <div className="fixed inset-0 z-30 bg-black/10 md:hidden" onClick={() => setRailOpen(false)} /> : null}
         <aside
-          className={`${railOpen ? "flex" : "hidden"} fixed inset-y-0 left-0 z-40 w-[272px] flex-col border-r border-[var(--line)] bg-[var(--bg)] md:static md:z-auto md:flex md:w-[248px] md:shrink-0`}
+          className={`${railOpen ? "flex" : "hidden"} fixed inset-y-0 left-0 z-40 w-[272px] flex-col border-r border-[var(--line)] bg-[var(--bg)] md:static md:z-auto md:w-[248px] md:shrink-0 ${railCollapsed ? "md:hidden" : "md:flex"}`}
         >
-          <div className="flex items-center justify-between border-b border-[var(--line)] px-3 py-2 md:hidden">
+          <div className="flex items-center justify-between border-b border-[var(--line)] px-3 py-2">
             <span className="text-[12px] font-medium">范围与对话</span>
-            <button type="button" className="text-[12px] text-[var(--muted)]" onClick={() => setRailOpen(false)}>
+            <button type="button" className="text-[12px] text-[var(--muted)] md:hidden" onClick={() => setRailOpen(false)}>
               关闭
+            </button>
+            <button type="button" className="hidden text-[12px] text-[var(--muted)] md:inline" onClick={() => setRailCollapsed(true)}>
+              收起
             </button>
           </div>
           <div className="min-h-0 flex-1 overflow-auto px-3 py-3">

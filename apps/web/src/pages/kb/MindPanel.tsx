@@ -201,9 +201,22 @@ function MindGraph({
   const view = viewRef.current;
   const focusId = picked?.kind === "node" ? picked.id : hover;
   const linked = new Set<number>();
+  const named = new Set<number>();
   if (focusId != null) {
+    named.add(focusId);
     for (const edge of graph.edges) {
-      if (edge.src_id === focusId || edge.dst_id === focusId) linked.add(edge.id);
+      if (edge.src_id === focusId || edge.dst_id === focusId) {
+        linked.add(edge.id);
+        named.add(edge.src_id);
+        named.add(edge.dst_id);
+      }
+    }
+  }
+  if (picked?.kind === "edge") {
+    const edge = graph.edges.find((item) => item.id === picked.id);
+    if (edge) {
+      named.add(edge.src_id);
+      named.add(edge.dst_id);
     }
   }
   void frame;
@@ -266,6 +279,7 @@ function MindGraph({
         {spots.map((node) => {
           const active = picked?.kind === "node" && picked.id === node.id;
           const hot = hover === node.id || active;
+          const showName = hot || named.has(node.id);
           const labelX = node.x + 10;
           return (
             <g
@@ -283,10 +297,18 @@ function MindGraph({
               onMouseLeave={() => setHover((current) => (current === node.id ? null : current))}
             >
               <circle cx={node.x} cy={node.y} r="16" fill="transparent" />
-              <circle cx={node.x} cy={node.y} r={active ? 7 : 4.5} fill={hot ? "#1f2a44" : "#7b8798"} />
-              <text x={labelX} y={node.y + 4} fontSize="12" fill={hot ? "#1f2a44" : "#66788a"}>
-                {hot ? node.name.trim().slice(0, 18) : shortName(node.name)}
-              </text>
+              <circle
+                cx={node.x}
+                cy={node.y}
+                r={active ? 7 : 4.5}
+                fill={hot ? "#1f2a44" : "#7b8798"}
+                fillOpacity={named.size && !named.has(node.id) ? 0.25 : 1}
+              />
+              {showName ? (
+                <text x={labelX} y={node.y + 4} fontSize="12" fill={hot ? "#1f2a44" : "#66788a"}>
+                  {hot ? node.name.trim().slice(0, 18) : shortName(node.name)}
+                </text>
+              ) : null}
             </g>
           );
         })}
@@ -295,7 +317,27 @@ function MindGraph({
   );
 }
 
-type SourceRow = { file: string; relation: string; quote: string };
+type SourceRow = { file: string; document_id: number; relation: string; quote: string };
+
+/** 原句和图上的字有一段相同，就当成对应的图。 */
+function pictureMatches(quote: string, text: string) {
+  const left = quote.replace(/\s/g, "");
+  const right = text.replace(/\s/g, "");
+  if (left.length < 4 || right.length < 4) return false;
+  for (let index = 0; index <= left.length - 4; index += 2) {
+    if (right.includes(left.slice(index, index + 4))) return true;
+  }
+  return false;
+}
+
+/** 这份资料里，和原句对得上的图。对不上就先给有字的前几张。 */
+function picturesFor(rows: SourceRow[], images: NonNullable<KbMindGraph["images"]>) {
+  const docIds = new Set(rows.map((row) => row.document_id));
+  const own = images.filter((img) => docIds.has(img.document_id));
+  const quote = rows.map((row) => row.quote).join("\n");
+  const matched = own.filter((img) => pictureMatches(quote, `${img.alt}\n${img.text}`));
+  return (matched.length ? matched : own.filter((img) => img.alt || img.text)).slice(0, 6);
+}
 
 /** 把点到的点或线，按文件整理出原句。 */
 function sourceRows(graph: KbMindGraph, picked: Pick): { title: string; also: string; rows: SourceRow[] } {
@@ -307,14 +349,19 @@ function sourceRows(graph: KbMindGraph, picked: Pick): { title: string; also: st
       : "这条关系";
     const rows = graph.evidence
       .filter((item) => item.edge_id === picked.id && item.quote)
-      .map((item) => ({ file: item.file || "未标明文件", relation: edge?.relation || "", quote: item.quote }));
+      .map((item) => ({
+        file: item.file || "未标明文件",
+        document_id: item.document_id,
+        relation: edge?.relation || "",
+        quote: item.quote,
+      }));
     return { title, also: "", rows };
   }
   const node = graph.nodes.find((item) => item.id === picked.id);
   const rows: SourceRow[] = [];
   for (const item of graph.evidence) {
     if (item.node_id === picked.id && item.quote) {
-      rows.push({ file: item.file || "未标明文件", relation: "这个点", quote: item.quote });
+      rows.push({ file: item.file || "未标明文件", document_id: item.document_id, relation: "这个点", quote: item.quote });
     }
   }
   for (const edge of graph.edges) {
@@ -323,7 +370,7 @@ function sourceRows(graph: KbMindGraph, picked: Pick): { title: string; also: st
     const relation = `${edge.relation}${edge.inferred ? "（推断）" : ""} → ${names.get(otherId) || "未命名"}`;
     for (const item of graph.evidence) {
       if (item.edge_id === edge.id && item.quote) {
-        rows.push({ file: item.file || "未标明文件", relation, quote: item.quote });
+        rows.push({ file: item.file || "未标明文件", document_id: item.document_id, relation, quote: item.quote });
       }
     }
   }
@@ -358,7 +405,7 @@ export function MindPanel({ libraryId, busy, onBusy, onError, onHint }: Props) {
     if (libraryId == null) return;
     onBusy(true);
     try {
-      const saved = await updateKbMind(libraryId, multimodal);
+      const saved = await updateKbMind(libraryId, { multimodal });
       setGraph((prev) => (prev ? { ...prev, multimodal: saved.multimodal } : prev));
       onHint(saved.multimodal ? "已勾选原生多模态" : "深度目录改回读清洗正文");
     } catch (err) {
@@ -384,12 +431,24 @@ export function MindPanel({ libraryId, busy, onBusy, onError, onHint }: Props) {
     }
   }
 
+  async function onHops(value: number) {
+    if (libraryId == null || !Number.isFinite(value)) return;
+    const hops = Math.min(8, Math.max(1, Math.round(value)));
+    setGraph((prev) => (prev ? { ...prev, hops } : prev));
+    try {
+      const saved = await updateKbMind(libraryId, { hops });
+      setGraph((prev) => (prev ? { ...prev, hops: saved.hops } : prev));
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "步数没保存上");
+    }
+  }
+
   async function onAsk() {
     if (libraryId == null || !question.trim()) return;
     onBusy(true);
     onError("");
     try {
-      const result = await askKbMind(libraryId, question.trim());
+      const result = await askKbMind(libraryId, question.trim(), graph?.hops || 3);
       const hops = result.hops
         .map((hop) => [hop.from, hop.relation, hop.to, hop.quote].filter(Boolean).join(" "))
         .filter(Boolean);
@@ -412,8 +471,21 @@ export function MindPanel({ libraryId, busy, onBusy, onError, onHint }: Props) {
 
   return (
     <section className="flex min-h-0 flex-1 flex-col overflow-auto px-6 py-5">
-      <div className="mx-auto flex w-full max-w-[1080px] flex-col gap-4">
+      <div className="mx-auto flex w-full max-w-none flex-col gap-4">
         <p className="text-[13px] text-[var(--text)]">深度目录单独提问，不走现在的检索。</p>
+        <label className="flex items-center gap-2 text-[13px]">
+          沿关系再走
+          <input
+            type="number"
+            min={1}
+            max={8}
+            className="h-7 w-14 rounded border border-[var(--line)] bg-transparent px-2"
+            value={graph?.hops ?? 3}
+            disabled={busy || libraryId == null}
+            onChange={(event) => void onHops(Number(event.target.value))}
+          />
+          步。数字越大，连出去的人和事看得越远。
+        </label>
         <label className="flex items-center gap-2 text-[13px]">
           <input
             type="checkbox"
@@ -436,7 +508,7 @@ export function MindPanel({ libraryId, busy, onBusy, onError, onHint }: Props) {
             <div className="relative min-w-0 flex-1 overflow-hidden rounded-xl border border-[var(--line)] bg-white">
               <MindGraph graph={graph} picked={picked} onPick={setPicked} />
               <p className="pointer-events-none absolute bottom-2 left-3 text-[11px] text-[var(--muted)]">
-                拖点可以拉开，滚轮放大，空白处拖动看全图
+                平时只显示点。移上去或点一下才显示名字。拖点可以拉开，滚轮放大。
               </p>
             </div>
             <aside className="w-[320px] shrink-0 overflow-auto rounded-xl border border-[var(--line)] bg-white p-3 text-[13px] leading-6">
@@ -461,6 +533,15 @@ export function MindPanel({ libraryId, busy, onBusy, onError, onHint }: Props) {
                             {row.relation ? `${row.relation}：` : ""}
                             {row.quote}
                           </p>
+                        ))}
+                        {picturesFor(rows, graph?.images || []).map((img) => (
+                          <img
+                            key={img.id}
+                            src={img.url}
+                            alt={img.alt || "图"}
+                            title={img.alt || img.text || "图"}
+                            className="mt-2 max-h-28 rounded border border-[var(--line)]"
+                          />
                         ))}
                       </div>
                     ))

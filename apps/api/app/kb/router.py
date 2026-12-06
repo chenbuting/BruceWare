@@ -2915,9 +2915,10 @@ def read_document_text(doc_id: int, db: Session = Depends(get_db)):
 
 
 class MindIn(BaseModel):
-    """深度目录的开关或问题。"""
+    """深度目录的开关、步数或问题。"""
 
     multimodal: bool | None = None
+    hops: int | None = None
     question: str = ""
 
 
@@ -2925,13 +2926,14 @@ class MindIn(BaseModel):
 def read_mind(library_id: int, db: Session = Depends(get_db)):
     """看这张图谱。不触发原来的提问。"""
 
-    from app.kb.mind import graph_view, mind_multimodal_enabled
+    from app.kb.mind import graph_view, mind_hops, mind_multimodal_enabled
 
     lib = _get_library(db, library_id)
     if lib is None:
         return fail("这个库不存在", 404)
     data = graph_view(db, library_id)
     data["multimodal"] = mind_multimodal_enabled(lib)
+    data["hops"] = mind_hops(lib)
     return ok(data)
 
 
@@ -2939,15 +2941,18 @@ def read_mind(library_id: int, db: Session = Depends(get_db)):
 def update_mind(library_id: int, body: MindIn, db: Session = Depends(get_db)):
     """勾选要不要用原生多模态给深度目录读原件。不改左边的正文。"""
 
-    from app.kb.mind import set_mind_multimodal
+    from app.kb.mind import mind_hops, mind_multimodal_enabled, set_mind_hops, set_mind_multimodal
 
     lib = _get_library(db, library_id)
     if lib is None:
         return fail("这个库不存在", 404)
     if body.multimodal is not None:
         set_mind_multimodal(lib, body.multimodal)
+    if body.hops is not None:
+        set_mind_hops(lib, body.hops)
+    if body.multimodal is not None or body.hops is not None:
         db.commit()
-    return ok({"multimodal": bool(body.multimodal)})
+    return ok({"multimodal": mind_multimodal_enabled(lib) if body.multimodal is None else bool(body.multimodal), "hops": mind_hops(lib)})
 
 
 @router.post("/kb/libraries/{library_id}/mind/compile")
@@ -2973,4 +2978,4 @@ def ask_mind(library_id: int, body: MindIn, db: Session = Depends(get_db)):
         return fail("这个库不存在", 404)
     if not body.question.strip():
         return fail("请先写问题")
-    return ok(ask_graph(db, lib, body.question))
+    return ok(ask_graph(db, lib, body.question, body.hops))

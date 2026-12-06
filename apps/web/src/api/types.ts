@@ -379,11 +379,21 @@ export type KbMindEvidence = {
   quote: string;
   file?: string;
 };
+export type KbMindImage = {
+  id: number;
+  document_id: number;
+  alt: string;
+  page: number;
+  url: string;
+  text: string;
+};
 export type KbMindGraph = {
   multimodal: boolean;
+  hops?: number;
   nodes: KbMindNode[];
   edges: KbMindEdge[];
   evidence: KbMindEvidence[];
+  images?: KbMindImage[];
 };
 
 export type KbSession = {

@@ -919,10 +919,10 @@ export function fetchKbMind(libraryId: number) {
   return request<KbMindGraph>(`/api/v1/kb/libraries/${libraryId}/mind`);
 }
 
-export function updateKbMind(libraryId: number, multimodal: boolean) {
-  return request<{ multimodal: boolean }>(`/api/v1/kb/libraries/${libraryId}/mind`, {
+export function updateKbMind(libraryId: number, body: { multimodal?: boolean; hops?: number }) {
+  return request<{ multimodal: boolean; hops: number }>(`/api/v1/kb/libraries/${libraryId}/mind`, {
     method: "PUT",
-    body: JSON.stringify({ multimodal }),
+    body: JSON.stringify(body),
   });
 }
 
@@ -933,10 +933,10 @@ export function compileKbMind(libraryId: number) {
   );
 }
 
-export function askKbMind(libraryId: number, question: string) {
+export function askKbMind(libraryId: number, question: string, hops?: number) {
   return request<{ answer: string; hops: { from?: string; relation?: string; to?: string; quote?: string }[] }>(
     `/api/v1/kb/libraries/${libraryId}/mind/ask`,
-    { method: "POST", body: JSON.stringify({ question }) },
+    { method: "POST", body: JSON.stringify({ question, hops }) },
   );
 }
 

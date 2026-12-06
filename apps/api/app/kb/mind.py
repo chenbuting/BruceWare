@@ -64,23 +64,42 @@ def _dicts(raw: Any) -> list[dict]:
 def mind_multimodal_enabled(row: KbLibrary) -> bool:
     """这个库有没有勾选原生多模态。没写过就是关。"""
 
+    return bool(_extra_data(row).get("mind_multimodal"))
+
+
+def _extra_data(row: KbLibrary) -> dict:
+    """读库上的附加记录。坏了就当空，不碰别的字段。"""
+
     try:
         data = json.loads(row.extra or "{}")
     except json.JSONDecodeError:
-        return False
-    return bool(data.get("mind_multimodal")) if isinstance(data, dict) else False
+        data = {}
+    return data if isinstance(data, dict) else {}
 
 
 def set_mind_multimodal(row: KbLibrary, enabled: bool) -> None:
     """只改深度目录的开关，不改库里其他附加记录。"""
 
-    try:
-        data = json.loads(row.extra or "{}")
-    except json.JSONDecodeError:
-        data = {}
-    if not isinstance(data, dict):
-        data = {}
+    data = _extra_data(row)
     data["mind_multimodal"] = bool(enabled)
+    row.extra = json.dumps(data, ensure_ascii=False)
+
+
+def mind_hops(row: KbLibrary) -> int:
+    """沿关系再走几步。没写过就是 3 步，页面上可以改。"""
+
+    try:
+        value = int(_extra_data(row).get("mind_hops") or 3)
+    except (TypeError, ValueError):
+        value = 3
+    return min(8, max(1, value))
+
+
+def set_mind_hops(row: KbLibrary, hops: int) -> None:
+    """记下这个库要走的步数。只改这一项。"""
+
+    data = _extra_data(row)
+    data["mind_hops"] = min(8, max(1, int(hops)))
     row.extra = json.dumps(data, ensure_ascii=False)
 
 
@@ -636,7 +655,34 @@ def graph_view(db: Session, library_id: int) -> dict[str, Any]:
             }
             for row in evidences
         ],
+        "images": _graph_images(db, {row.document_id for row in evidences if row.document_id}),
     }
+
+
+def _graph_images(db: Session, doc_ids: set[int]) -> list[dict[str, Any]]:
+    """这些资料里抽出的图。点到对应资料时，页面用图上的字对原句。"""
+
+    if not doc_ids:
+        return []
+    rows = db.scalars(
+        select(KbAsset)
+        .where(KbAsset.document_id.in_(doc_ids))
+        .order_by(KbAsset.document_id.asc(), KbAsset.sort_order.asc(), KbAsset.id.asc())
+    ).all()
+    items: list[dict[str, Any]] = []
+    for row in rows:
+        text = " ".join((row.ocr_text or "").split())[:80]
+        items.append(
+            {
+                "id": row.id,
+                "document_id": row.document_id,
+                "alt": (row.alt_text or "")[:80],
+                "page": row.page or 0,
+                "url": f"/api/v1/kb/assets/{row.id}/file",
+                "text": text,
+            }
+        )
+    return items
 
 
 def _graph_text(view: dict[str, Any]) -> str:
@@ -802,8 +848,9 @@ def _focus_view(
     library: KbLibrary,
     question: str,
     view: dict[str, Any],
+    hops: int,
 ) -> tuple[dict[str, Any], list[int]]:
-    """从问句对上的点出发，沿关系最多再走 3 步。只留下这几步里的点、线和原句。"""
+    """从问句对上的点出发，沿关系再走指定的步数。只留下这几步里的点、线和原句。"""
 
     starts = _start_ids(question, view) or _starts_beside_question(db, library, question, view)
     empty = {"nodes": [], "edges": [], "evidence": []}
@@ -812,7 +859,7 @@ def _focus_view(
     node_ids = set(starts)
     edge_ids: set[int] = set()
     frontier = set(starts)
-    for _step in range(3):
+    for _step in range(max(1, min(8, hops))):
         nxt: set[int] = set()
         for edge in view["edges"]:
             src_id = int(edge["src_id"])
@@ -910,16 +957,17 @@ def _sources_near_graph(
     return "\n\n".join(parts)
 
 
-def ask_graph(db: Session, library: KbLibrary, question: str) -> dict[str, Any]:
+def ask_graph(db: Session, library: KbLibrary, question: str, hops: int | None = None) -> dict[str, Any]:
     """沿图谱回答。没有依据就停，不改去走原来的检索。"""
 
     question = (question or "").strip()
+    steps = mind_hops(library) if hops is None else min(8, max(1, int(hops)))
     view = graph_view(db, library.id)
     if not view["nodes"]:
         return {"answer": "目录里还没有内容。请先整理深度目录。", "hops": []}
     if not llm_public().get("has_key"):
         return {"answer": "请先在设置里填写 AI Key。", "hops": []}
-    focused, starts = _focus_view(db, library, question, view)
+    focused, starts = _focus_view(db, library, question, view, steps)
     if not focused["nodes"]:
         return {"answer": "目录里没有对上的人和事，到这里停下。", "hops": []}
     near = _sources_near_graph(db, library, focused, starts)
