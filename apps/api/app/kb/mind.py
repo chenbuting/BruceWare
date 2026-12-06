@@ -85,22 +85,59 @@ def set_mind_multimodal(row: KbLibrary, enabled: bool) -> None:
     row.extra = json.dumps(data, ensure_ascii=False)
 
 
-def mind_hops(row: KbLibrary) -> int:
-    """沿关系再走几步。没写过就是 3 步，页面上可以改。"""
+def _limit_number(value: object, default: int, low: int, high: int) -> int:
+    """把页面填的数字收进允许的范围。填错就用默认。"""
 
     try:
-        value = int(_extra_data(row).get("mind_hops") or 3)
+        number = int(value)  # type: ignore[arg-type]
     except (TypeError, ValueError):
-        value = 3
-    return min(8, max(1, value))
+        number = default
+    return min(high, max(low, number))
+
+
+def mind_limits(row: KbLibrary) -> dict[str, int]:
+    """这个库的深度提问范围。没改过就用原来的默认。"""
+
+    data = _extra_data(row)
+    return {
+        "hops": _limit_number(data.get("mind_hops"), 3, 1, 8),
+        "starts": _limit_number(data.get("mind_starts"), 8, 1, 30),
+        "nodes": _limit_number(data.get("mind_nodes"), 40, 1, 200),
+        "name_len": _limit_number(data.get("mind_name_len"), 2, 1, 6),
+    }
+
+
+def set_mind_limits(
+    row: KbLibrary,
+    hops: int | None = None,
+    starts: int | None = None,
+    nodes: int | None = None,
+    name_len: int | None = None,
+) -> None:
+    """只改填了的那几项，其它附加记录不动。"""
+
+    data = _extra_data(row)
+    if hops is not None:
+        data["mind_hops"] = _limit_number(hops, 3, 1, 8)
+    if starts is not None:
+        data["mind_starts"] = _limit_number(starts, 8, 1, 30)
+    if nodes is not None:
+        data["mind_nodes"] = _limit_number(nodes, 40, 1, 200)
+    if name_len is not None:
+        data["mind_name_len"] = _limit_number(name_len, 2, 1, 6)
+    row.extra = json.dumps(data, ensure_ascii=False)
+
+
+def mind_hops(row: KbLibrary) -> int:
+    """沿关系再走几步。"""
+
+    return mind_limits(row)["hops"]
 
 
 def set_mind_hops(row: KbLibrary, hops: int) -> None:
-    """记下这个库要走的步数。只改这一项。"""
+    """记下这个库要走的步数。"""
 
-    data = _extra_data(row)
-    data["mind_hops"] = min(8, max(1, int(hops)))
-    row.extra = json.dumps(data, ensure_ascii=False)
+    set_mind_limits(row, hops=hops)
 
 
 def document_source(db: Session, row: KbDocument, multimodal: bool) -> str:
@@ -700,7 +737,7 @@ def _graph_text(view: dict[str, Any]) -> str:
         )
     for item in view["evidence"]:
         lines.append(f"原句：{item['quote']}")
-    return "\n".join(lines)[:12000]
+    return "\n".join(lines)
 
 
 def _node_labels(node: dict[str, Any]) -> list[str]:
@@ -711,28 +748,31 @@ def _node_labels(node: dict[str, Any]) -> list[str]:
     return [part.strip() for part in labels if part.strip()]
 
 
-def _names_on_graph(view: dict[str, Any]) -> list[str]:
-    """图谱上已经有的名字。用来在正文里找它们附近的原句。"""
+def _names_on_graph(view: dict[str, Any], min_len: int) -> list[str]:
+    """图谱上已经有的名字。短于设定的不拿来对。"""
 
     names: list[str] = []
     seen: set[str] = set()
+    least = max(1, min_len)
     for node in view["nodes"]:
         for name in _node_labels(node):
             key = plain_name(name)
-            if len(key) < 2 or key in seen:
+            if len(key) < least or key in seen:
                 continue
             seen.add(key)
             names.append(name)
     return names
 
 
-def _question_marks(question: str) -> list[str]:
-    """从问句里切出连续的一段段文字。长的排在前面，不靠固定词表。"""
+def _question_marks(question: str, min_len: int) -> list[str]:
+    """从问句里切出连续的一段段文字。短于设定的不要。"""
 
     marks: list[str] = []
     seen: set[str] = set()
-    for token in re.findall(r"[a-z0-9]{2,}|[\u4e00-\u9fff]{2,}", plain_name(question)):
-        sizes = range(min(len(token), 8), 1, -1)
+    least = max(1, min_len)
+    pattern = rf"[a-z0-9]{{{least},}}|[\u4e00-\u9fff]{{{least},}}"
+    for token in re.findall(pattern, plain_name(question)):
+        sizes = range(min(len(token), 12), least - 1, -1)
         for size in sizes:
             pieces = [token] if size == len(token) else [token[index : index + size] for index in range(len(token) - size + 1)]
             for piece in pieces:
@@ -754,19 +794,20 @@ def _evidence_node_ids(item: dict[str, Any], edge_ends: dict[int, tuple[int, int
     return [ends[0], ends[1]]
 
 
-def _start_ids(question: str, view: dict[str, Any]) -> list[int]:
+def _start_ids(question: str, view: dict[str, Any], limit: int, min_len: int) -> list[int]:
     """问句点到的人和事。先对名字，对不上再看哪条原句里出现了问句里的字。"""
 
     asked = plain_name(question)
+    least = max(1, min_len)
     direct: list[int] = []
     for node in view["nodes"]:
-        if any(len(plain_name(label)) >= 2 and plain_name(label) in asked for label in _node_labels(node)):
+        if any(len(plain_name(label)) >= least and plain_name(label) in asked for label in _node_labels(node)):
             direct.append(int(node["id"]))
     if direct:
-        return direct[:8]
+        return direct[:limit]
     edge_ends = {int(edge["id"]): (int(edge["src_id"]), int(edge["dst_id"])) for edge in view["edges"]}
     by_len: dict[int, list[str]] = {}
-    for mark in _question_marks(question):
+    for mark in _question_marks(question, min_len):
         by_len.setdefault(len(mark), []).append(mark)
     for length in sorted(by_len, reverse=True):
         ranked: list[tuple[int, list[int]]] = []
@@ -788,20 +829,64 @@ def _start_ids(question: str, view: dict[str, Any]) -> list[int]:
             for node_id in matched:
                 if node_id not in ids:
                     ids.append(node_id)
-                if len(ids) >= 8:
+                if len(ids) >= limit:
                     return ids
         return ids
     return []
 
 
-def _starts_beside_question(db: Session, library: KbLibrary, question: str, view: dict[str, Any]) -> list[int]:
-    """问句里的字在正文里挨着哪个点，就从那个点出发。"""
+def _sentence_span(text: str, pos: int) -> tuple[int, int]:
+    """这个字所在的一整句。按句号、问号、换行切开，不按固定字数截。"""
 
+    begin = 0
+    for mark in "。！？\n；":
+        found = text.rfind(mark, 0, pos)
+        if found + 1 > begin:
+            begin = found + 1
+    end = len(text)
+    for mark in "。！？\n；":
+        found = text.find(mark, pos)
+        if 0 <= found < end:
+            end = found + 1
+    return begin, end
+
+
+def _nearest_ids(sentence: str, mark: str, labels: list[tuple[str, int]]) -> list[tuple[int, int]]:
+    """一句里离这个词最近的点。被更长的名字包住的短名字不算。"""
+
+    folded = plain_name(sentence)
+    mark_at = folded.find(plain_name(mark))
+    found_keys = [key for key, _node_id in labels if key in folded]
+    ranked: list[tuple[int, int]] = []
+    seen: set[int] = set()
+    for key, node_id in labels:
+        if key not in found_keys or node_id in seen:
+            continue
+        if any(key != other and key in other for other in found_keys):
+            continue
+        at = folded.find(key)
+        ranked.append((abs(at - (mark_at if mark_at >= 0 else 0)), node_id))
+        seen.add(node_id)
+    ranked.sort(key=lambda item: item[0])
+    return ranked
+
+
+def _starts_beside_question(
+    db: Session,
+    library: KbLibrary,
+    question: str,
+    view: dict[str, Any],
+    limit: int,
+    min_len: int,
+) -> list[int]:
+    """问句里的字落在哪一句，就从这一句里最近的点出发。"""
+
+    least = max(1, min_len)
     labels: list[tuple[str, int]] = []
     for node in view["nodes"]:
         for label in _node_labels(node):
             key = plain_name(label)
-            if len(key) >= 2:
+            if len(key) >= least:
                 labels.append((key, int(node["id"])))
     if not labels:
         return []
@@ -812,35 +897,31 @@ def _starts_beside_question(db: Session, library: KbLibrary, question: str, view
     asked = plain_name(question)
     chosen: list[int] = []
     best_rank: tuple[int, int] | None = None
-    for mark in _question_marks(question):
+    for mark in _question_marks(question, min_len):
         place = asked.find(mark)
         if place < 0:
             continue
-        ids: list[int] = []
+        nearest: dict[int, int] = {}
         for blob in blobs:
             start = 0
-            found = 0
-            while found < 2:
+            while True:
                 pos = blob.find(mark, start)
                 if pos < 0:
                     break
-                piece = plain_name(blob[max(0, pos - 20) : pos + 60])
-                found_keys = [key for key, _node_id in labels if key in piece]
-                for key, node_id in labels:
-                    if key not in found_keys or node_id in ids:
-                        continue
-                    if any(key != other and key in other for other in found_keys):
-                        continue
-                    ids.append(node_id)
+                begin, end = _sentence_span(blob, pos)
+                for dist, node_id in _nearest_ids(blob[begin:end], mark, labels):
+                    old = nearest.get(node_id)
+                    if old is None or dist < old:
+                        nearest[node_id] = dist
                 start = pos + max(len(mark), 1)
-                found += 1
-        if not ids:
+        if not nearest:
             continue
+        ids = [node_id for node_id, _dist in sorted(nearest.items(), key=lambda item: item[1])]
         rank = (place, len(ids))
         if best_rank is None or rank < best_rank:
             best_rank = rank
             chosen = ids
-    return chosen[:8]
+    return chosen[:limit]
 
 
 def _focus_view(
@@ -848,18 +929,23 @@ def _focus_view(
     library: KbLibrary,
     question: str,
     view: dict[str, Any],
-    hops: int,
+    limits: dict[str, int],
 ) -> tuple[dict[str, Any], list[int]]:
     """从问句对上的点出发，沿关系再走指定的步数。只留下这几步里的点、线和原句。"""
 
-    starts = _start_ids(question, view) or _starts_beside_question(db, library, question, view)
+    start_limit = limits["starts"]
+    node_limit = limits["nodes"]
+    min_len = limits["name_len"]
+    starts = _start_ids(question, view, start_limit, min_len) or _starts_beside_question(
+        db, library, question, view, start_limit, min_len
+    )
     empty = {"nodes": [], "edges": [], "evidence": []}
     if not starts:
         return empty, []
     node_ids = set(starts)
     edge_ids: set[int] = set()
     frontier = set(starts)
-    for _step in range(max(1, min(8, hops))):
+    for _step in range(limits["hops"]):
         nxt: set[int] = set()
         for edge in view["edges"]:
             src_id = int(edge["src_id"])
@@ -871,10 +957,10 @@ def _focus_view(
                 if side not in node_ids:
                     node_ids.add(side)
                     nxt.add(side)
-            if len(node_ids) >= 40:
+            if len(node_ids) >= node_limit:
                 break
         frontier = nxt
-        if not frontier or len(node_ids) >= 40:
+        if not frontier or len(node_ids) >= node_limit:
             break
     focused = {
         "nodes": [node for node in view["nodes"] if int(node["id"]) in node_ids],
@@ -888,31 +974,29 @@ def _focus_view(
     return focused, starts
 
 
-def _windows_for(text: str, names: list[str], limit: int = 1800) -> str:
-    """每个名字附近留一段。离得近的并成一段。"""
+def _windows_for(text: str, names: list[str]) -> str:
+    """名字所在的整句。同一句只留一次，不按字数砍掉后半句。"""
 
-    ranges: list[tuple[int, int]] = []
+    spans: list[tuple[int, int]] = []
     for name in names:
         start = 0
-        found = 0
-        while found < 2:
+        while True:
             pos = text.find(name, start)
             if pos < 0:
                 break
-            ranges.append((max(0, pos - 80), min(len(text), pos + 900)))
+            spans.append(_sentence_span(text, pos))
             start = pos + max(len(name), 1)
-            found += 1
-    if not ranges:
+    if not spans:
         return ""
-    ranges.sort()
+    spans.sort()
     merged: list[tuple[int, int]] = []
-    for begin, end in ranges:
+    for begin, end in spans:
         if merged and begin <= merged[-1][1]:
             merged[-1] = (merged[-1][0], max(merged[-1][1], end))
         else:
             merged.append((begin, end))
     pieces = [text[begin:end].strip() for begin, end in merged if text[begin:end].strip()]
-    return "\n".join(pieces)[:limit]
+    return "\n".join(pieces)
 
 
 def _sources_near_graph(
@@ -923,11 +1007,10 @@ def _sources_near_graph(
 ) -> str:
     """只摘这几步里的名字附近的正文。问句对上的点先看。不走原来的检索。"""
 
-    names = _names_on_graph(view)
+    names = _names_on_graph(view, mind_limits(library)["name_len"])
     if not names:
         return ""
-    prefer = set(prefer_ids or [])
-    prefer_names = [name for node in view["nodes"] if int(node["id"]) in prefer for name in _node_labels(node)]
+    prefer_names = [name for node in view["nodes"] if int(node["id"]) in set(prefer_ids or []) for name in _node_labels(node)]
     multimodal = mind_multimodal_enabled(library)
     rows = db.scalars(
         select(KbDocument)
@@ -940,7 +1023,6 @@ def _sources_near_graph(
         return 0 if any(name in blob for name in prefer_names) else 1
 
     parts: list[str] = []
-    total = 0
     for row in sorted(rows, key=_rank):
         blob = f"{row.title or ''}\n{row.file_name or ''}\n{row.search_text or ''}\n{row.clean_text or ''}"
         if not any(name in blob for name in names):
@@ -950,10 +1032,7 @@ def _sources_near_graph(
         if not chunk:
             continue
         block = f"【{row.title or row.file_name or '未命名'}】\n{chunk}"
-        if total + len(block) > 7000:
-            break
         parts.append(block)
-        total += len(block)
     return "\n\n".join(parts)
 
 
@@ -961,13 +1040,15 @@ def ask_graph(db: Session, library: KbLibrary, question: str, hops: int | None =
     """沿图谱回答。没有依据就停，不改去走原来的检索。"""
 
     question = (question or "").strip()
-    steps = mind_hops(library) if hops is None else min(8, max(1, int(hops)))
+    limits = mind_limits(library)
+    if hops is not None:
+        limits["hops"] = _limit_number(hops, 3, 1, 8)
     view = graph_view(db, library.id)
     if not view["nodes"]:
         return {"answer": "目录里还没有内容。请先整理深度目录。", "hops": []}
     if not llm_public().get("has_key"):
         return {"answer": "请先在设置里填写 AI Key。", "hops": []}
-    focused, starts = _focus_view(db, library, question, view, steps)
+    focused, starts = _focus_view(db, library, question, view, limits)
     if not focused["nodes"]:
         return {"answer": "目录里没有对上的人和事，到这里停下。", "hops": []}
     near = _sources_near_graph(db, library, focused, starts)

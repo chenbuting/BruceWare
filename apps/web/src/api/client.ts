@@ -919,11 +919,14 @@ export function fetchKbMind(libraryId: number) {
   return request<KbMindGraph>(`/api/v1/kb/libraries/${libraryId}/mind`);
 }
 
-export function updateKbMind(libraryId: number, body: { multimodal?: boolean; hops?: number }) {
-  return request<{ multimodal: boolean; hops: number }>(`/api/v1/kb/libraries/${libraryId}/mind`, {
-    method: "PUT",
-    body: JSON.stringify(body),
-  });
+export function updateKbMind(
+  libraryId: number,
+  body: { multimodal?: boolean; hops?: number; starts?: number; nodes?: number; name_len?: number },
+) {
+  return request<{ multimodal: boolean; hops: number; starts: number; nodes: number; name_len: number }>(
+    `/api/v1/kb/libraries/${libraryId}/mind`,
+    { method: "PUT", body: JSON.stringify(body) },
+  );
 }
 
 export function compileKbMind(libraryId: number) {

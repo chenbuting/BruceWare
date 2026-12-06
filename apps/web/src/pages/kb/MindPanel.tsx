@@ -431,15 +431,15 @@ export function MindPanel({ libraryId, busy, onBusy, onError, onHint }: Props) {
     }
   }
 
-  async function onHops(value: number) {
+  async function onLimit(key: "hops" | "starts" | "nodes" | "name_len", value: number, low: number, high: number) {
     if (libraryId == null || !Number.isFinite(value)) return;
-    const hops = Math.min(8, Math.max(1, Math.round(value)));
-    setGraph((prev) => (prev ? { ...prev, hops } : prev));
+    const next = Math.min(high, Math.max(low, Math.round(value)));
+    setGraph((prev) => (prev ? { ...prev, [key]: next } : prev));
     try {
-      const saved = await updateKbMind(libraryId, { hops });
-      setGraph((prev) => (prev ? { ...prev, hops: saved.hops } : prev));
+      const saved = await updateKbMind(libraryId, { [key]: next });
+      setGraph((prev) => (prev ? { ...prev, [key]: saved[key] } : prev));
     } catch (err) {
-      onError(err instanceof Error ? err.message : "步数没保存上");
+      onError(err instanceof Error ? err.message : "没保存上");
     }
   }
 
@@ -473,19 +473,61 @@ export function MindPanel({ libraryId, busy, onBusy, onError, onHint }: Props) {
     <section className="flex min-h-0 flex-1 flex-col overflow-auto px-6 py-5">
       <div className="mx-auto flex w-full max-w-none flex-col gap-4">
         <p className="text-[13px] text-[var(--text)]">深度目录单独提问，不走现在的检索。</p>
-        <label className="flex items-center gap-2 text-[13px]">
-          沿关系再走
-          <input
-            type="number"
-            min={1}
-            max={8}
-            className="h-7 w-14 rounded border border-[var(--line)] bg-transparent px-2"
-            value={graph?.hops ?? 3}
-            disabled={busy || libraryId == null}
-            onChange={(event) => void onHops(Number(event.target.value))}
-          />
-          步。数字越大，连出去的人和事看得越远。
-        </label>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px]">
+          <label className="flex items-center gap-2">
+            沿关系再走
+            <input
+              type="number"
+              min={1}
+              max={8}
+              className="h-7 w-14 rounded border border-[var(--line)] bg-transparent px-2"
+              value={graph?.hops ?? 3}
+              disabled={busy || libraryId == null}
+              onChange={(event) => void onLimit("hops", Number(event.target.value), 1, 8)}
+            />
+            步
+          </label>
+          <label className="flex items-center gap-2">
+            出发点最多
+            <input
+              type="number"
+              min={1}
+              max={30}
+              className="h-7 w-14 rounded border border-[var(--line)] bg-transparent px-2"
+              value={graph?.starts ?? 8}
+              disabled={busy || libraryId == null}
+              onChange={(event) => void onLimit("starts", Number(event.target.value), 1, 30)}
+            />
+            个
+          </label>
+          <label className="flex items-center gap-2">
+            最多再看
+            <input
+              type="number"
+              min={1}
+              max={200}
+              className="h-7 w-16 rounded border border-[var(--line)] bg-transparent px-2"
+              value={graph?.nodes ?? 40}
+              disabled={busy || libraryId == null}
+              onChange={(event) => void onLimit("nodes", Number(event.target.value), 1, 200)}
+            />
+            个点
+          </label>
+          <label className="flex items-center gap-2">
+            名字至少
+            <input
+              type="number"
+              min={1}
+              max={6}
+              className="h-7 w-14 rounded border border-[var(--line)] bg-transparent px-2"
+              value={graph?.name_len ?? 2}
+              disabled={busy || libraryId == null}
+              onChange={(event) => void onLimit("name_len", Number(event.target.value), 1, 6)}
+            />
+            个字
+          </label>
+        </div>
+        <p className="text-[12px] text-[var(--muted)]">原文按整句带上，不再从一句中间按字数砍掉。</p>
         <label className="flex items-center gap-2 text-[13px]">
           <input
             type="checkbox"

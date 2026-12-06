@@ -390,6 +390,9 @@ export type KbMindImage = {
 export type KbMindGraph = {
   multimodal: boolean;
   hops?: number;
+  starts?: number;
+  nodes?: number;
+  name_len?: number;
   nodes: KbMindNode[];
   edges: KbMindEdge[];
   evidence: KbMindEvidence[];

@@ -2919,6 +2919,9 @@ class MindIn(BaseModel):
 
     multimodal: bool | None = None
     hops: int | None = None
+    starts: int | None = None
+    nodes: int | None = None
+    name_len: int | None = None
     question: str = ""
 
 
@@ -2926,14 +2929,14 @@ class MindIn(BaseModel):
 def read_mind(library_id: int, db: Session = Depends(get_db)):
     """看这张图谱。不触发原来的提问。"""
 
-    from app.kb.mind import graph_view, mind_hops, mind_multimodal_enabled
+    from app.kb.mind import graph_view, mind_limits, mind_multimodal_enabled
 
     lib = _get_library(db, library_id)
     if lib is None:
         return fail("这个库不存在", 404)
     data = graph_view(db, library_id)
     data["multimodal"] = mind_multimodal_enabled(lib)
-    data["hops"] = mind_hops(lib)
+    data.update(mind_limits(lib))
     return ok(data)
 
 
@@ -2941,18 +2944,20 @@ def read_mind(library_id: int, db: Session = Depends(get_db)):
 def update_mind(library_id: int, body: MindIn, db: Session = Depends(get_db)):
     """勾选要不要用原生多模态给深度目录读原件。不改左边的正文。"""
 
-    from app.kb.mind import mind_hops, mind_multimodal_enabled, set_mind_hops, set_mind_multimodal
+    from app.kb.mind import mind_limits, mind_multimodal_enabled, set_mind_limits, set_mind_multimodal
 
     lib = _get_library(db, library_id)
     if lib is None:
         return fail("这个库不存在", 404)
     if body.multimodal is not None:
         set_mind_multimodal(lib, body.multimodal)
-    if body.hops is not None:
-        set_mind_hops(lib, body.hops)
-    if body.multimodal is not None or body.hops is not None:
+    if body.hops is not None or body.starts is not None or body.nodes is not None or body.name_len is not None:
+        set_mind_limits(lib, hops=body.hops, starts=body.starts, nodes=body.nodes, name_len=body.name_len)
+    if body.multimodal is not None or any(item is not None for item in (body.hops, body.starts, body.nodes, body.name_len)):
         db.commit()
-    return ok({"multimodal": mind_multimodal_enabled(lib) if body.multimodal is None else bool(body.multimodal), "hops": mind_hops(lib)})
+    saved = {"multimodal": mind_multimodal_enabled(lib)}
+    saved.update(mind_limits(lib))
+    return ok(saved)
 
 
 @router.post("/kb/libraries/{library_id}/mind/compile")
