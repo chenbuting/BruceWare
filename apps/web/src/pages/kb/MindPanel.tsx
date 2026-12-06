@@ -473,58 +473,70 @@ export function MindPanel({ libraryId, busy, onBusy, onError, onHint }: Props) {
     <section className="flex min-h-0 flex-1 flex-col overflow-auto px-6 py-5">
       <div className="mx-auto flex w-full max-w-none flex-col gap-4">
         <p className="text-[13px] text-[var(--text)]">深度目录单独提问，不走现在的检索。</p>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px]">
-          <label className="flex items-center gap-2">
-            沿关系再走
-            <input
-              type="number"
-              min={1}
-              max={8}
-              className="h-7 w-14 rounded border border-[var(--line)] bg-transparent px-2"
-              value={graph?.hops ?? 3}
-              disabled={busy || libraryId == null}
-              onChange={(event) => void onLimit("hops", Number(event.target.value), 1, 8)}
-            />
-            步
+        <div className="grid gap-2 text-[13px] sm:grid-cols-2">
+          <label className="flex flex-col gap-1" title="从问句对上的点出发，顺着关系再走几步。数字越大，看得越远。">
+            <span className="flex items-center gap-2">
+              沿关系再走
+              <input
+                type="number"
+                min={1}
+                max={8}
+                className="h-7 w-14 rounded border border-[var(--line)] bg-transparent px-2"
+                value={graph?.hops ?? 3}
+                disabled={busy || libraryId == null}
+                onChange={(event) => void onLimit("hops", Number(event.target.value), 1, 8)}
+              />
+              步
+            </span>
+            <span className="text-[12px] text-[var(--muted)]">从对上的点出发，顺着线再走几步。</span>
           </label>
-          <label className="flex items-center gap-2">
-            出发点最多
-            <input
-              type="number"
-              min={1}
-              max={30}
-              className="h-7 w-14 rounded border border-[var(--line)] bg-transparent px-2"
-              value={graph?.starts ?? 8}
-              disabled={busy || libraryId == null}
-              onChange={(event) => void onLimit("starts", Number(event.target.value), 1, 30)}
-            />
-            个
+          <label className="flex flex-col gap-1" title="问句对上好几个名字时，最多从几个名字开始找。">
+            <span className="flex items-center gap-2">
+              出发点最多
+              <input
+                type="number"
+                min={1}
+                max={30}
+                className="h-7 w-14 rounded border border-[var(--line)] bg-transparent px-2"
+                value={graph?.starts ?? 8}
+                disabled={busy || libraryId == null}
+                onChange={(event) => void onLimit("starts", Number(event.target.value), 1, 30)}
+              />
+              个
+            </span>
+            <span className="text-[12px] text-[var(--muted)]">问句对上好几个名字时，最多从几个开始找。</span>
           </label>
-          <label className="flex items-center gap-2">
-            最多再看
-            <input
-              type="number"
-              min={1}
-              max={200}
-              className="h-7 w-16 rounded border border-[var(--line)] bg-transparent px-2"
-              value={graph?.nodes ?? 40}
-              disabled={busy || libraryId == null}
-              onChange={(event) => void onLimit("nodes", Number(event.target.value), 1, 200)}
-            />
-            个点
+          <label className="flex flex-col gap-1" title="顺着线走出去的点，到这个数就停，避免一次看太多。">
+            <span className="flex items-center gap-2">
+              最多再看
+              <input
+                type="number"
+                min={1}
+                max={200}
+                className="h-7 w-16 rounded border border-[var(--line)] bg-transparent px-2"
+                value={graph?.nodes ?? 40}
+                disabled={busy || libraryId == null}
+                onChange={(event) => void onLimit("nodes", Number(event.target.value), 1, 200)}
+              />
+              个点
+            </span>
+            <span className="text-[12px] text-[var(--muted)]">走出去的点到这个数就停。</span>
           </label>
-          <label className="flex items-center gap-2">
-            名字至少
-            <input
-              type="number"
-              min={1}
-              max={6}
-              className="h-7 w-14 rounded border border-[var(--line)] bg-transparent px-2"
-              value={graph?.name_len ?? 2}
-              disabled={busy || libraryId == null}
-              onChange={(event) => void onLimit("name_len", Number(event.target.value), 1, 6)}
-            />
-            个字
+          <label className="flex flex-col gap-1" title="少于此字数的名字，不拿来和问句对。">
+            <span className="flex items-center gap-2">
+              名字至少
+              <input
+                type="number"
+                min={1}
+                max={6}
+                className="h-7 w-14 rounded border border-[var(--line)] bg-transparent px-2"
+                value={graph?.name_len ?? 2}
+                disabled={busy || libraryId == null}
+                onChange={(event) => void onLimit("name_len", Number(event.target.value), 1, 6)}
+              />
+              个字
+            </span>
+            <span className="text-[12px] text-[var(--muted)]">少于此字数的名字，不拿来和问句对。</span>
           </label>
         </div>
         <p className="text-[12px] text-[var(--muted)]">原文按整句带上，不再从一句中间按字数砍掉。</p>
