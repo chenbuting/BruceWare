@@ -124,7 +124,7 @@ function shortName(name: string) {
   return text.length > 8 ? `${text.slice(0, 7)}…` : text;
 }
 
-/** 会跟着动的关系图。可以拖点、拖空白看全图，滚轮放大。 */
+/** 会跟着动的关系图。点全部都在，自己散开，有关系的会互相拉住。 */
 function MindGraph({
   graph,
   picked,
@@ -132,7 +132,7 @@ function MindGraph({
 }: {
   graph: KbMindGraph;
   picked: Pick | null;
-  onPick: (value: Pick) => void;
+  onPick: (value: Pick | null) => void;
 }) {
   const width = 980;
   const height = 560;
@@ -140,33 +140,39 @@ function MindGraph({
   const spotsRef = useRef<Spot[]>([]);
   const viewRef = useRef({ x: 0, y: 0, k: 1 });
   const dragRef = useRef<{ id: number; moved: boolean } | null>(null);
-  const panRef = useRef<{ x: number; y: number; vx: number; vy: number } | null>(null);
+  const panRef = useRef<{ x: number; y: number; vx: number; vy: number; moved: boolean } | null>(null);
   const [hover, setHover] = useState<number | null>(null);
+  const [find, setFind] = useState("");
   const [frame, setFrame] = useState(0);
+  const nodeKey = graph.nodes.map((node) => `${node.id}:${node.name}`).join(",");
+  const graphRef = useRef(graph);
+  graphRef.current = graph;
 
   useEffect(() => {
     const previous = new Map(spotsRef.current.map((spot) => [spot.id, spot]));
-    spotsRef.current = graph.nodes.map((node, index) => {
+    const nodes = graphRef.current.nodes;
+    spotsRef.current = nodes.map((node, index) => {
       const kept = previous.get(node.id);
       if (kept) return { ...kept, name: node.name, also_names: node.also_names };
-      const angle = (Math.PI * 2 * index) / Math.max(graph.nodes.length, 1);
+      const angle = (Math.PI * 2 * index) / Math.max(nodes.length, 1);
+      const ring = 80 + (index % 7) * 28;
       return {
         ...node,
-        x: width / 2 + Math.cos(angle) * 180,
-        y: height / 2 + Math.sin(angle) * 140,
+        x: width / 2 + Math.cos(angle) * ring,
+        y: height / 2 + Math.sin(angle) * ring * 0.72,
         vx: 0,
         vy: 0,
       };
     });
     setFrame((value) => value + 1);
-  }, [graph]);
+  }, [nodeKey]);
 
   useEffect(() => {
     let alive = true;
     let timer = 0;
     const loop = () => {
       if (!alive) return;
-      const moving = nudge(spotsRef.current, graph.edges, dragRef.current?.id ?? null, width, height);
+      const moving = nudge(spotsRef.current, graphRef.current.edges, dragRef.current?.id ?? null, width, height);
       if (moving || dragRef.current || panRef.current) setFrame((value) => value + 1);
       timer = window.requestAnimationFrame(loop);
     };
@@ -175,7 +181,7 @@ function MindGraph({
       alive = false;
       window.cancelAnimationFrame(timer);
     };
-  }, [graph]);
+  }, []);
 
   useEffect(() => {
     const svg = svgRef.current;
@@ -223,6 +229,7 @@ function MindGraph({
     const pan = panRef.current;
     const svg = svgRef.current;
     if (!pan || !svg) return;
+    if (Math.hypot(event.clientX - pan.x, event.clientY - pan.y) > 3) pan.moved = true;
     const rect = svg.getBoundingClientRect();
     viewRef.current.x = pan.vx + ((event.clientX - pan.x) / rect.width) * width;
     viewRef.current.y = pan.vy + ((event.clientY - pan.y) / rect.height) * height;
@@ -232,6 +239,8 @@ function MindGraph({
   function onPointerUp() {
     const dragging = dragRef.current;
     if (dragging && !dragging.moved) onPick({ kind: "node", id: dragging.id });
+    const pan = panRef.current;
+    if (!dragging && pan && !pan.moved) onPick(null);
     dragRef.current = null;
     panRef.current = null;
   }
@@ -239,6 +248,14 @@ function MindGraph({
   const spots = spotsRef.current;
   const at = new Map(spots.map((node) => [node.id, node]));
   const view = viewRef.current;
+  const query = find.trim();
+  const matched = new Set(
+    query
+      ? spots
+          .filter((node) => node.name.includes(query) || (node.also_names || "").includes(query))
+          .map((node) => node.id)
+      : [],
+  );
   const focusId = picked?.kind === "node" ? picked.id : hover;
   const linked = new Set<number>();
   const named = new Set<number>();
@@ -255,13 +272,29 @@ function MindGraph({
   if (picked?.kind === "edge") {
     const edge = graph.edges.find((item) => item.id === picked.id);
     if (edge) {
+      linked.add(edge.id);
       named.add(edge.src_id);
       named.add(edge.dst_id);
     }
   }
+  const note = query
+    ? matched.size
+      ? `对上 ${matched.size} 个，其余的点还在`
+      : "没有对上的名字，点都还在"
+    : `共 ${graph.nodes.length} 个点`;
   void frame;
 
   return (
+    <div className="relative h-full w-full">
+    <input
+      value={find}
+      onChange={(event) => setFind(event.target.value)}
+      placeholder="找一个名字"
+      className="absolute left-3 top-3 z-10 h-7 w-36 rounded border border-[var(--line)] bg-white px-2 text-[12px]"
+    />
+    <p className="pointer-events-none absolute left-3 top-11 z-10 text-[11px] text-[var(--muted)]">
+      {note}
+    </p>
     <svg
       ref={svgRef}
       viewBox={`0 0 ${width} ${height}`}
@@ -275,7 +308,7 @@ function MindGraph({
         fill="transparent"
         onPointerDown={(event) => {
           svgRef.current?.setPointerCapture(event.pointerId);
-          panRef.current = { x: event.clientX, y: event.clientY, vx: viewRef.current.x, vy: viewRef.current.y };
+          panRef.current = { x: event.clientX, y: event.clientY, vx: viewRef.current.x, vy: viewRef.current.y, moved: false };
         }}
       />
       <g transform={`translate(${view.x} ${view.y}) scale(${view.k})`}>
@@ -319,8 +352,9 @@ function MindGraph({
         {spots.map((node) => {
           const active = picked?.kind === "node" && picked.id === node.id;
           const hot = hover === node.id || active;
-          const showName = hot || named.has(node.id);
-          const labelX = node.x + 10;
+          const hit = matched.has(node.id);
+          const quiet = (query && !hit) || (named.size > 0 && !named.has(node.id) && !hit);
+          const labelX = node.x + 8;
           return (
             <g
               key={node.id}
@@ -341,19 +375,18 @@ function MindGraph({
                 cx={node.x}
                 cy={node.y}
                 r={active ? 7 : 4.5}
-                fill={hot ? "#1f2a44" : "#7b8798"}
-                fillOpacity={named.size && !named.has(node.id) ? 0.25 : 1}
+                fill={hot || hit ? "#1f2a44" : "#7b8798"}
+                fillOpacity={quiet ? 0.35 : 1}
               />
-              {showName ? (
-                <text x={labelX} y={node.y + 4} fontSize="12" fill={hot ? "#1f2a44" : "#66788a"}>
-                  {hot ? node.name.trim().slice(0, 18) : shortName(node.name)}
-                </text>
-              ) : null}
+              <text x={labelX} y={node.y - 8} fontSize="12" fill={hot || hit ? "#1f2a44" : "#66788a"}>
+                {hot || hit ? node.name.trim().slice(0, 18) : shortName(node.name)}
+              </text>
             </g>
           );
         })}
       </g>
     </svg>
+    </div>
   );
 }
 
@@ -606,7 +639,7 @@ export function MindPanel({ libraryId, busy, onBusy, onError, onHint }: Props) {
             <div className="relative min-w-0 flex-1 overflow-hidden rounded-xl border border-[var(--line)] bg-white">
               <MindGraph graph={graph} picked={picked} onPick={setPicked} />
               <p className="pointer-events-none absolute bottom-2 left-3 text-[11px] text-[var(--muted)]">
-                平时只显示点。移上去或点一下才显示名字。拖点可以拉开，滚轮放大。
+                点会自己散开，名字写在旁边。拖点可以拉开，滚轮放大。右边是全部名字。
               </p>
             </div>
             <aside className="w-[320px] shrink-0 overflow-auto rounded-xl border border-[var(--line)] bg-white p-3 text-[13px] leading-6">
@@ -648,8 +681,23 @@ export function MindPanel({ libraryId, busy, onBusy, onError, onHint }: Props) {
                   )}
                 </>
               ) : (
-                <p className="text-[var(--muted)]">点一个点或一条线，右边会列出是哪份资料、原句是什么。</p>
+                <p className="text-[var(--muted)]">点一个点或一条线，这里会列出是哪份资料、原句是什么。</p>
               )}
+              <div className="mt-3 border-t border-[var(--line)] pt-2">
+                <p className="text-[12px] text-[var(--muted)]">全部名字，共 {graph.nodes.length} 个</p>
+                {[...graph.nodes]
+                  .sort((left, right) => left.name.localeCompare(right.name, "zh"))
+                  .map((node) => (
+                    <button
+                      key={node.id}
+                      type="button"
+                      className={`mt-1 block w-full truncate text-left text-[12px] ${picked?.kind === "node" && picked.id === node.id ? "text-[var(--text)]" : "text-[var(--muted)]"}`}
+                      onClick={() => setPicked({ kind: "node", id: node.id })}
+                    >
+                      {node.name}
+                    </button>
+                  ))}
+              </div>
             </aside>
           </div>
         ) : (
