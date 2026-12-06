@@ -1,12 +1,90 @@
 /** 深度目录页面：整理图谱，并只沿这张图提问。 */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { askKbMind, compileKbMind, fetchKbMind, updateKbMind } from "../../api/client";
 import type { KbMindGraph } from "../../api/types";
 
 type Pick = { kind: "node" | "edge"; id: number };
 
-/** 把点和边画成一张可点击的图。 */
+type Spot = {
+  id: number;
+  name: string;
+  also_names?: string;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+};
+
+/** 推开靠太近的点，并把有关系的点轻轻拉住。拖住的那个点不动。 */
+function nudge(spots: Spot[], edges: KbMindGraph["edges"], heldId: number | null, width: number, height: number) {
+  const byId = new Map(spots.map((spot) => [spot.id, spot]));
+  for (let i = 0; i < spots.length; i += 1) {
+    for (let j = i + 1; j < spots.length; j += 1) {
+      const left = spots[i];
+      const right = spots[j];
+      let dx = right.x - left.x;
+      let dy = right.y - left.y;
+      let dist = Math.hypot(dx, dy);
+      if (dist < 1) {
+        dx = 1;
+        dy = 0;
+        dist = 1;
+      }
+      const force = Math.min(520 / (dist * dist), 3.2);
+      const fx = (dx / dist) * force;
+      const fy = (dy / dist) * force;
+      if (left.id !== heldId) {
+        left.vx -= fx;
+        left.vy -= fy;
+      }
+      if (right.id !== heldId) {
+        right.vx += fx;
+        right.vy += fy;
+      }
+    }
+  }
+  for (const edge of edges) {
+    const left = byId.get(edge.src_id);
+    const right = byId.get(edge.dst_id);
+    if (!left || !right || left === right) continue;
+    const dx = right.x - left.x;
+    const dy = right.y - left.y;
+    const dist = Math.hypot(dx, dy) || 1;
+    const pull = (dist - 150) * 0.004;
+    if (left.id !== heldId) {
+      left.vx += (dx / dist) * pull;
+      left.vy += (dy / dist) * pull;
+    }
+    if (right.id !== heldId) {
+      right.vx -= (dx / dist) * pull;
+      right.vy -= (dy / dist) * pull;
+    }
+  }
+  let moving = heldId != null;
+  for (const spot of spots) {
+    if (spot.id === heldId) {
+      spot.vx = 0;
+      spot.vy = 0;
+      continue;
+    }
+    spot.vx += (width / 2 - spot.x) * 0.0015;
+    spot.vy += (height / 2 - spot.y) * 0.0015;
+    spot.vx *= 0.82;
+    spot.vy *= 0.82;
+    if (Math.hypot(spot.vx, spot.vy) > 0.08) moving = true;
+    spot.x += spot.vx;
+    spot.y += spot.vy;
+  }
+  return moving;
+}
+
+function shortName(name: string) {
+  const text = name.trim();
+  return text.length > 8 ? `${text.slice(0, 7)}…` : text;
+}
+
+/** 会跟着动的关系图。可以拖点、拖空白看全图，滚轮放大。 */
 function MindGraph({
   graph,
   picked,
@@ -16,61 +94,240 @@ function MindGraph({
   picked: Pick | null;
   onPick: (value: Pick) => void;
 }) {
-  const width = 640;
-  const height = 360;
-  const cx = width / 2;
-  const cy = height / 2;
-  const radius = Math.min(cx, cy) - 64;
-  const count = Math.max(graph.nodes.length, 1);
-  const spots = graph.nodes.map((node, index) => {
-    const angle = (Math.PI * 2 * index) / count - Math.PI / 2;
-    return {
-      ...node,
-      x: graph.nodes.length === 1 ? cx : cx + radius * Math.cos(angle),
-      y: graph.nodes.length === 1 ? cy : cy + radius * Math.sin(angle),
+  const width = 980;
+  const height = 560;
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const spotsRef = useRef<Spot[]>([]);
+  const viewRef = useRef({ x: 0, y: 0, k: 1 });
+  const dragRef = useRef<{ id: number; moved: boolean } | null>(null);
+  const panRef = useRef<{ x: number; y: number; vx: number; vy: number } | null>(null);
+  const [hover, setHover] = useState<number | null>(null);
+  const [frame, setFrame] = useState(0);
+
+  useEffect(() => {
+    const previous = new Map(spotsRef.current.map((spot) => [spot.id, spot]));
+    spotsRef.current = graph.nodes.map((node, index) => {
+      const kept = previous.get(node.id);
+      if (kept) return { ...kept, name: node.name, also_names: node.also_names };
+      const angle = (Math.PI * 2 * index) / Math.max(graph.nodes.length, 1);
+      return {
+        ...node,
+        x: width / 2 + Math.cos(angle) * 180,
+        y: height / 2 + Math.sin(angle) * 140,
+        vx: 0,
+        vy: 0,
+      };
+    });
+    setFrame((value) => value + 1);
+  }, [graph]);
+
+  useEffect(() => {
+    let alive = true;
+    let timer = 0;
+    const loop = () => {
+      if (!alive) return;
+      const moving = nudge(spotsRef.current, graph.edges, dragRef.current?.id ?? null, width, height);
+      if (moving || dragRef.current || panRef.current) setFrame((value) => value + 1);
+      timer = window.requestAnimationFrame(loop);
     };
-  });
+    timer = window.requestAnimationFrame(loop);
+    return () => {
+      alive = false;
+      window.cancelAnimationFrame(timer);
+    };
+  }, [graph]);
+
+  useEffect(() => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      const rect = svg.getBoundingClientRect();
+      const px = ((event.clientX - rect.left) / rect.width) * width;
+      const py = ((event.clientY - rect.top) / rect.height) * height;
+      const view = viewRef.current;
+      const next = Math.min(2.8, Math.max(0.35, view.k * (event.deltaY > 0 ? 0.9 : 1.1)));
+      const worldX = (px - view.x) / view.k;
+      const worldY = (py - view.y) / view.k;
+      view.k = next;
+      view.x = px - worldX * next;
+      view.y = py - worldY * next;
+      setFrame((value) => value + 1);
+    };
+    svg.addEventListener("wheel", onWheel, { passive: false });
+    return () => svg.removeEventListener("wheel", onWheel);
+  }, []);
+
+  function toWorld(event: React.PointerEvent) {
+    const svg = svgRef.current;
+    const view = viewRef.current;
+    if (!svg) return { x: 0, y: 0 };
+    const rect = svg.getBoundingClientRect();
+    const px = ((event.clientX - rect.left) / rect.width) * width;
+    const py = ((event.clientY - rect.top) / rect.height) * height;
+    return { x: (px - view.x) / view.k, y: (py - view.y) / view.k };
+  }
+
+  function onPointerMove(event: React.PointerEvent) {
+    const dragging = dragRef.current;
+    if (dragging) {
+      const spot = spotsRef.current.find((item) => item.id === dragging.id);
+      if (!spot) return;
+      const point = toWorld(event);
+      if (Math.hypot(point.x - spot.x, point.y - spot.y) > 3) dragging.moved = true;
+      spot.x = point.x;
+      spot.y = point.y;
+      setFrame((value) => value + 1);
+      return;
+    }
+    const pan = panRef.current;
+    const svg = svgRef.current;
+    if (!pan || !svg) return;
+    const rect = svg.getBoundingClientRect();
+    viewRef.current.x = pan.vx + ((event.clientX - pan.x) / rect.width) * width;
+    viewRef.current.y = pan.vy + ((event.clientY - pan.y) / rect.height) * height;
+    setFrame((value) => value + 1);
+  }
+
+  function onPointerUp() {
+    const dragging = dragRef.current;
+    if (dragging && !dragging.moved) onPick({ kind: "node", id: dragging.id });
+    dragRef.current = null;
+    panRef.current = null;
+  }
+
+  const spots = spotsRef.current;
   const at = new Map(spots.map((node) => [node.id, node]));
+  const view = viewRef.current;
+  const focusId = picked?.kind === "node" ? picked.id : hover;
+  const linked = new Set<number>();
+  if (focusId != null) {
+    for (const edge of graph.edges) {
+      if (edge.src_id === focusId || edge.dst_id === focusId) linked.add(edge.id);
+    }
+  }
+  void frame;
 
   return (
-    <svg viewBox={`0 0 ${width} ${height}`} className="h-[360px] w-full">
-      {graph.edges.map((edge) => {
-        const src = at.get(edge.src_id);
-        const dst = at.get(edge.dst_id);
-        if (!src || !dst) return null;
-        const active = picked?.kind === "edge" && picked.id === edge.id;
-        const midX = (src.x + dst.x) / 2;
-        const midY = (src.y + dst.y) / 2;
-        return (
-          <g key={edge.id} className="cursor-pointer" onClick={() => onPick({ kind: "edge", id: edge.id })}>
-            <line
-              x1={src.x}
-              y1={src.y}
-              x2={dst.x}
-              y2={dst.y}
-              stroke={active ? "var(--text)" : "var(--line)"}
-              strokeWidth={active ? 2.5 : 1.2}
-            />
-            <text x={midX} y={midY} textAnchor="middle" fontSize="11" fill="var(--muted)">
-              {edge.relation}
-              {edge.inferred ? "（推断）" : ""}
-            </text>
-          </g>
-        );
-      })}
-      {spots.map((node) => {
-        const active = picked?.kind === "node" && picked.id === node.id;
-        return (
-          <g key={node.id} className="cursor-pointer" onClick={() => onPick({ kind: "node", id: node.id })}>
-            <circle cx={node.x} cy={node.y} r={active ? 18 : 14} fill="transparent" stroke="var(--text)" />
-            <text x={node.x} y={node.y + 28} textAnchor="middle" fontSize="12" fill="var(--text)">
-              {node.name}
-            </text>
-          </g>
-        );
-      })}
+    <svg
+      ref={svgRef}
+      viewBox={`0 0 ${width} ${height}`}
+      className="h-full w-full touch-none"
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+    >
+      <rect
+        width={width}
+        height={height}
+        fill="transparent"
+        onPointerDown={(event) => {
+          svgRef.current?.setPointerCapture(event.pointerId);
+          panRef.current = { x: event.clientX, y: event.clientY, vx: viewRef.current.x, vy: viewRef.current.y };
+        }}
+      />
+      <g transform={`translate(${view.x} ${view.y}) scale(${view.k})`}>
+        {graph.edges.map((edge) => {
+          const src = at.get(edge.src_id);
+          const dst = at.get(edge.dst_id);
+          if (!src || !dst) return null;
+          const active = picked?.kind === "edge" && picked.id === edge.id;
+          const near = linked.has(edge.id);
+          const dx = dst.x - src.x;
+          const dy = dst.y - src.y;
+          const len = Math.hypot(dx, dy) || 1;
+          const bend = ((edge.id % 5) - 2) * 14;
+          const midX = (src.x + dst.x) / 2 + (-dy / len) * bend;
+          const midY = (src.y + dst.y) / 2 + (dx / len) * bend;
+          const path = `M ${src.x} ${src.y} Q ${midX} ${midY} ${dst.x} ${dst.y}`;
+          return (
+            <g key={edge.id}>
+              <path
+                d={path}
+                fill="none"
+                stroke="transparent"
+                strokeWidth="14"
+                className="cursor-pointer"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onPick({ kind: "edge", id: edge.id });
+                }}
+              />
+              <path
+                d={path}
+                fill="none"
+                stroke={active || near ? "#5d6d82" : "#d5dbe3"}
+                strokeWidth={active ? 1.8 : 1}
+                strokeOpacity={focusId != null && !near && !active ? 0.2 : 0.95}
+                pointerEvents="none"
+              />
+            </g>
+          );
+        })}
+        {spots.map((node) => {
+          const active = picked?.kind === "node" && picked.id === node.id;
+          const hot = hover === node.id || active;
+          const labelX = node.x + 10;
+          return (
+            <g
+              key={node.id}
+              className="cursor-grab"
+              onPointerDown={(event) => {
+                event.stopPropagation();
+                svgRef.current?.setPointerCapture(event.pointerId);
+                dragRef.current = { id: node.id, moved: false };
+                const point = toWorld(event);
+                node.x = point.x;
+                node.y = point.y;
+              }}
+              onMouseEnter={() => setHover(node.id)}
+              onMouseLeave={() => setHover((current) => (current === node.id ? null : current))}
+            >
+              <circle cx={node.x} cy={node.y} r="16" fill="transparent" />
+              <circle cx={node.x} cy={node.y} r={active ? 7 : 4.5} fill={hot ? "#1f2a44" : "#7b8798"} />
+              <text x={labelX} y={node.y + 4} fontSize="12" fill={hot ? "#1f2a44" : "#66788a"}>
+                {hot ? node.name.trim().slice(0, 18) : shortName(node.name)}
+              </text>
+            </g>
+          );
+        })}
+      </g>
     </svg>
   );
+}
+
+type SourceRow = { file: string; relation: string; quote: string };
+
+/** 把点到的点或线，按文件整理出原句。 */
+function sourceRows(graph: KbMindGraph, picked: Pick): { title: string; also: string; rows: SourceRow[] } {
+  const names = new Map(graph.nodes.map((node) => [node.id, node.name]));
+  if (picked.kind === "edge") {
+    const edge = graph.edges.find((item) => item.id === picked.id);
+    const title = edge
+      ? `${names.get(edge.src_id) || "未命名"} — ${edge.relation}${edge.inferred ? "（推断）" : ""} — ${names.get(edge.dst_id) || "未命名"}`
+      : "这条关系";
+    const rows = graph.evidence
+      .filter((item) => item.edge_id === picked.id && item.quote)
+      .map((item) => ({ file: item.file || "未标明文件", relation: edge?.relation || "", quote: item.quote }));
+    return { title, also: "", rows };
+  }
+  const node = graph.nodes.find((item) => item.id === picked.id);
+  const rows: SourceRow[] = [];
+  for (const item of graph.evidence) {
+    if (item.node_id === picked.id && item.quote) {
+      rows.push({ file: item.file || "未标明文件", relation: "这个点", quote: item.quote });
+    }
+  }
+  for (const edge of graph.edges) {
+    if (edge.src_id !== picked.id && edge.dst_id !== picked.id) continue;
+    const otherId = edge.src_id === picked.id ? edge.dst_id : edge.src_id;
+    const relation = `${edge.relation}${edge.inferred ? "（推断）" : ""} → ${names.get(otherId) || "未命名"}`;
+    for (const item of graph.evidence) {
+      if (item.edge_id === edge.id && item.quote) {
+        rows.push({ file: item.file || "未标明文件", relation, quote: item.quote });
+      }
+    }
+  }
+  return { title: node?.name || "这个点", also: node?.also_names || "", rows };
 }
 
 type Props = {
@@ -145,9 +402,17 @@ export function MindPanel({ libraryId, busy, onBusy, onError, onHint }: Props) {
     }
   }
 
+  const pickedInfo = graph && picked ? sourceRows(graph, picked) : null;
+  const files = new Map<string, SourceRow[]>();
+  for (const row of pickedInfo?.rows || []) {
+    const list = files.get(row.file) || [];
+    list.push(row);
+    files.set(row.file, list);
+  }
+
   return (
     <section className="flex min-h-0 flex-1 flex-col overflow-auto px-6 py-5">
-      <div className="mx-auto flex w-full max-w-[760px] flex-col gap-4">
+      <div className="mx-auto flex w-full max-w-[1080px] flex-col gap-4">
         <p className="text-[13px] text-[var(--text)]">深度目录单独提问，不走现在的检索。</p>
         <label className="flex items-center gap-2 text-[13px]">
           <input
@@ -167,38 +432,50 @@ export function MindPanel({ libraryId, busy, onBusy, onError, onHint }: Props) {
           整理深度目录
         </button>
         {graph?.nodes.length ? (
-          <MindGraph graph={graph} picked={picked} onPick={setPicked} />
+          <div className="flex h-[560px] gap-3">
+            <div className="relative min-w-0 flex-1 overflow-hidden rounded-xl border border-[var(--line)] bg-white">
+              <MindGraph graph={graph} picked={picked} onPick={setPicked} />
+              <p className="pointer-events-none absolute bottom-2 left-3 text-[11px] text-[var(--muted)]">
+                拖点可以拉开，滚轮放大，空白处拖动看全图
+              </p>
+            </div>
+            <aside className="w-[320px] shrink-0 overflow-auto rounded-xl border border-[var(--line)] bg-white p-3 text-[13px] leading-6">
+              {pickedInfo ? (
+                <>
+                  <p className="font-medium">{pickedInfo.title}</p>
+                  {pickedInfo.also ? (
+                    <p className="text-[var(--muted)]">
+                      同一个：
+                      {pickedInfo.also
+                        .split("\n")
+                        .filter(Boolean)
+                        .join("、")}
+                    </p>
+                  ) : null}
+                  {files.size ? (
+                    [...files.entries()].map(([file, rows]) => (
+                      <div key={file} className="mt-3 border-t border-[var(--line)] pt-2">
+                        <p className="text-[var(--text)]">{file}</p>
+                        {rows.map((row, index) => (
+                          <p key={`${file}-${index}`} className="mt-1 text-[var(--muted)]">
+                            {row.relation ? `${row.relation}：` : ""}
+                            {row.quote}
+                          </p>
+                        ))}
+                      </div>
+                    ))
+                  ) : (
+                    <p className="mt-2 text-[var(--muted)]">这里没有留下原句。</p>
+                  )}
+                </>
+              ) : (
+                <p className="text-[var(--muted)]">点一个点或一条线，右边会列出是哪份资料、原句是什么。</p>
+              )}
+            </aside>
+          </div>
         ) : (
           <p className="text-[13px] text-[var(--muted)]">还没有关系。整理之后会出现在这里。</p>
         )}
-        {picked && graph ? (
-          <div className="text-[13px] leading-6">
-            {picked.kind === "node" && graph.nodes.find((node) => node.id === picked.id)?.also_names ? (
-              <p className="text-[var(--muted)]">
-                同一个：
-                {graph.nodes
-                  .find((node) => node.id === picked.id)
-                  ?.also_names?.split("\n")
-                  .filter(Boolean)
-                  .join("、")}
-              </p>
-            ) : null}
-            {graph.evidence.filter((item) =>
-              picked.kind === "node" ? item.node_id === picked.id : item.edge_id === picked.id,
-            ).length ? (
-              graph.evidence
-                .filter((item) => (picked.kind === "node" ? item.node_id === picked.id : item.edge_id === picked.id))
-                .map((item) => (
-                  <p key={item.id}>
-                    {item.file ? `${item.file}：` : ""}
-                    {item.quote}
-                  </p>
-                ))
-            ) : (
-              <p className="text-[var(--muted)]">这里没有留下原句。</p>
-            )}
-          </div>
-        ) : null}
         <textarea
           className="min-h-[88px] rounded border border-[var(--line)] bg-transparent px-3 py-2 text-[13px]"
           placeholder="只问这张图谱，例如：这两份资料是怎么连上的？"
