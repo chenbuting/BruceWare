@@ -124,6 +124,139 @@ function shortName(name: string) {
   return text.length > 8 ? `${text.slice(0, 7)}…` : text;
 }
 
+const COMMUNITY_COLORS = ["#5b6ee1", "#e15b8d", "#3aa76d", "#d4a017", "#c45b3a", "#6a5acd", "#2a9d8f", "#e07a3d"];
+
+/** 按这张图里关系最少和最多的点，拉开一个顺眼的大小。差得越多，最大的点相对越大。 */
+function radiusOf(degrees: Map<number, number>) {
+  const values = [...degrees.values()];
+  const radii = new Map<number, number>();
+  if (!values.length) return radii;
+  const lo = Math.min(...values);
+  const hi = Math.max(...values);
+  const base = values.length > 120 ? 3.4 : values.length > 40 ? 4.2 : 5.2;
+  const contrast = hi <= lo ? 1 : (1 + hi) / (1 + lo);
+  const rMax = base * (1 + Math.log2(contrast) * 0.5);
+  const span = Math.log(1 + hi) - Math.log(1 + lo);
+  for (const [id, degree] of degrees) {
+    const place = span <= 0 ? 0.5 : (Math.log(1 + degree) - Math.log(1 + lo)) / span;
+    radii.set(id, base + (rMax - base) * place);
+  }
+  return radii;
+}
+
+/** 每个点连了几条线。 */
+function degreeOf(graph: KbMindGraph) {
+  const degree = new Map<number, number>();
+  for (const node of graph.nodes) degree.set(node.id, 0);
+  for (const edge of graph.edges) {
+    if (edge.src_id === edge.dst_id) continue;
+    degree.set(edge.src_id, (degree.get(edge.src_id) || 0) + 1);
+    degree.set(edge.dst_id, (degree.get(edge.dst_id) || 0) + 1);
+  }
+  return degree;
+}
+
+/** 按互相连接给点分社区。单独一个点不算一个社区。 */
+function communityOf(graph: KbMindGraph) {
+  const ids = graph.nodes.map((node) => node.id);
+  const neighbors = new Map<number, number[]>();
+  for (const id of ids) neighbors.set(id, []);
+  for (const edge of graph.edges) {
+    if (edge.src_id === edge.dst_id) continue;
+    neighbors.get(edge.src_id)?.push(edge.dst_id);
+    neighbors.get(edge.dst_id)?.push(edge.src_id);
+  }
+  const label = new Map(ids.map((id) => [id, id]));
+  for (let round = 0; round < 6; round += 1) {
+    let changed = false;
+    for (const id of ids) {
+      const near = neighbors.get(id) || [];
+      if (!near.length) continue;
+      const count = new Map<number, number>();
+      for (const other of near) {
+        const mark = label.get(other) ?? other;
+        count.set(mark, (count.get(mark) || 0) + 1);
+      }
+      let best = label.get(id) ?? id;
+      let bestCount = -1;
+      for (const [mark, times] of count) {
+        if (times > bestCount || (times === bestCount && mark < best)) {
+          best = mark;
+          bestCount = times;
+        }
+      }
+      if (best !== label.get(id)) {
+        label.set(id, best);
+        changed = true;
+      }
+    }
+    if (!changed) break;
+  }
+  const groups = new Map<number, number[]>();
+  for (const id of ids) {
+    const mark = label.get(id) ?? id;
+    const list = groups.get(mark) || [];
+    list.push(id);
+    groups.set(mark, list);
+  }
+  const colorOf = new Map<number, number>();
+  let communities = 0;
+  for (const members of groups.values()) {
+    if (members.length < 2) {
+      for (const id of members) colorOf.set(id, -1);
+      continue;
+    }
+    const paint = communities % COMMUNITY_COLORS.length;
+    communities += 1;
+    for (const id of members) colorOf.set(id, paint);
+  }
+  return { colorOf, communities };
+}
+
+/** 图上已有的种类。没有就用原来的字，不另外编分类。 */
+function kindLabel(kind: string) {
+  if (kind === "entity") return "实体";
+  if (kind === "event") return "事件";
+  return kind || "未标明";
+}
+
+type ConflictRow = { relation: string; inferred: boolean; quote: string; file: string };
+
+/** 同一对点上有两种以上说法，并列出来，不判断哪句算数。 */
+function conflictGroups(graph: KbMindGraph) {
+  const names = new Map(graph.nodes.map((node) => [node.id, node.name]));
+  const buckets = new Map<string, { leftId: number; rightId: number; edges: KbMindGraph["edges"] }>();
+  for (const edge of graph.edges) {
+    const leftId = Math.min(edge.src_id, edge.dst_id);
+    const rightId = Math.max(edge.src_id, edge.dst_id);
+    if (leftId === rightId) continue;
+    const key = `${leftId}-${rightId}`;
+    const held = buckets.get(key) || { leftId, rightId, edges: [] };
+    held.edges.push(edge);
+    buckets.set(key, held);
+  }
+  const groups: { key: string; left: string; right: string; rows: ConflictRow[] }[] = [];
+  for (const [key, bucket] of buckets) {
+    const relations = new Set(bucket.edges.map((edge) => edge.relation));
+    if (relations.size < 2) continue;
+    groups.push({
+      key,
+      left: names.get(bucket.leftId) || "未命名",
+      right: names.get(bucket.rightId) || "未命名",
+      rows: bucket.edges.map((edge) => {
+        const evidence = graph.evidence.find((item) => item.edge_id === edge.id && item.quote);
+        return {
+          relation: edge.relation,
+          inferred: edge.inferred,
+          quote: evidence?.quote || "",
+          file: evidence?.file || "",
+        };
+      }),
+    });
+  }
+  return groups;
+}
+
 /** 会跟着动的关系图。点全部都在，自己散开，有关系的会互相拉住。 */
 function MindGraph({
   graph,
@@ -281,7 +414,9 @@ function MindGraph({
     ? matched.size
       ? `对上 ${matched.size} 个，其余的点还在`
       : "没有对上的名字，点都还在"
-    : `共 ${graph.nodes.length} 个点`;
+    : "";
+  const radii = radiusOf(degreeOf(graph));
+  const communities = communityOf(graph);
   void frame;
 
   return (
@@ -292,8 +427,11 @@ function MindGraph({
       placeholder="找一个名字"
       className="absolute left-3 top-3 z-10 h-7 w-36 rounded border border-[var(--line)] bg-white px-2 text-[12px]"
     />
-    <p className="pointer-events-none absolute left-3 top-11 z-10 text-[11px] text-[var(--muted)]">
-      {note}
+    {note ? (
+      <p className="pointer-events-none absolute left-3 top-11 z-10 text-[11px] text-[var(--muted)]">{note}</p>
+    ) : null}
+    <p className="pointer-events-none absolute bottom-2 right-3 z-10 text-[11px] text-[var(--muted)]">
+      点 {graph.nodes.length} · 关系 {graph.edges.length} · 社区 {communities.communities}
     </p>
     <svg
       ref={svgRef}
@@ -354,7 +492,10 @@ function MindGraph({
           const hot = hover === node.id || active;
           const hit = matched.has(node.id);
           const quiet = (query && !hit) || (named.size > 0 && !named.has(node.id) && !hit);
-          const labelX = node.x + 8;
+          const radius = radii.get(node.id) || 4;
+          const paint = communities.colorOf.get(node.id) ?? -1;
+          const color = paint < 0 ? "#b7c0cc" : COMMUNITY_COLORS[paint];
+          const labelX = node.x + radius + 4;
           return (
             <g
               key={node.id}
@@ -370,13 +511,15 @@ function MindGraph({
               onMouseEnter={() => setHover(node.id)}
               onMouseLeave={() => setHover((current) => (current === node.id ? null : current))}
             >
-              <circle cx={node.x} cy={node.y} r="16" fill="transparent" />
+              <circle cx={node.x} cy={node.y} r={Math.max(14, radius + 8)} fill="transparent" />
               <circle
                 cx={node.x}
                 cy={node.y}
-                r={active ? 7 : 4.5}
-                fill={hot || hit ? "#1f2a44" : "#7b8798"}
-                fillOpacity={quiet ? 0.35 : 1}
+                r={active ? radius + 1.4 : radius}
+                fill={hot || hit ? "#1f2a44" : color}
+                fillOpacity={quiet ? 0.28 : 1}
+                stroke={active ? "#1f2a44" : "none"}
+                strokeWidth={active ? 1.4 : 0}
               />
               <text x={labelX} y={node.y - 8} fontSize="12" fill={hot || hit ? "#1f2a44" : "#66788a"}>
                 {hot || hit ? node.name.trim().slice(0, 18) : shortName(node.name)}
@@ -463,6 +606,10 @@ export function MindPanel({ libraryId, busy, onBusy, onError, onHint }: Props) {
   const [question, setQuestion] = useState("");
   const [reply, setReply] = useState<MindReply | null>(null);
   const [picked, setPicked] = useState<Pick | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [sheet, setSheet] = useState<"graph" | "entity" | "conflict">("graph");
+  const [openKind, setOpenKind] = useState("");
+  const [entityQuery, setEntityQuery] = useState("");
 
   useEffect(() => {
     setReply(null);
@@ -542,12 +689,51 @@ export function MindPanel({ libraryId, busy, onBusy, onError, onHint }: Props) {
     list.push(row);
     files.set(row.file, list);
   }
+  const clashes = graph ? conflictGroups(graph) : [];
+  const kindGroups = new Map<string, KbMindGraph["nodes"]>();
+  for (const node of graph?.nodes || []) {
+    const key = node.kind || "";
+    const list = kindGroups.get(key) || [];
+    list.push(node);
+    kindGroups.set(key, list);
+  }
+  const entityText = entityQuery.trim();
 
   return (
     <section className="flex min-h-0 flex-1 flex-col overflow-auto px-6 py-5">
       <div className="mx-auto flex w-full max-w-none flex-col gap-4">
-        <p className="text-[13px] text-[var(--text)]">深度目录单独提问，不走现在的检索。</p>
-        <div className="grid gap-2 text-[13px] sm:grid-cols-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="mr-2 text-[13px] text-[var(--text)]">深度目录单独提问，不走现在的检索。</p>
+          {(["graph", "entity", "conflict"] as const).map((item) => (
+            <button
+              key={item}
+              type="button"
+              className={`rounded border px-3 py-1 text-[13px] ${sheet === item ? "border-[var(--text)]" : "border-[var(--line)] text-[var(--muted)]"}`}
+              onClick={() => setSheet(item)}
+            >
+              {item === "graph" ? "关系图" : item === "entity" ? "实体说明" : "冲突检测"}
+            </button>
+          ))}
+          <button
+            type="button"
+            className="rounded border border-[var(--line)] px-3 py-1 text-[13px]"
+            disabled={busy || libraryId == null}
+            onClick={() => setSettingsOpen(true)}
+          >
+            范围设置
+          </button>
+        </div>
+        {settingsOpen ? (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 px-4"
+            onClick={() => setSettingsOpen(false)}
+          >
+            <div
+              className="w-full max-w-[460px] rounded-xl bg-white p-4 text-[13px]"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <p className="font-medium">提问范围</p>
+              <div className="mt-3 grid gap-3 sm:grid-cols-2">
           <label className="flex flex-col gap-1" title="从问句对上的点出发，顺着关系再走几步。数字越大，看得越远。">
             <span className="flex items-center gap-2">
               沿关系再走
@@ -612,8 +798,18 @@ export function MindPanel({ libraryId, busy, onBusy, onError, onHint }: Props) {
             </span>
             <span className="text-[12px] text-[var(--muted)]">少于此字数的名字，不拿来和问句对。</span>
           </label>
-        </div>
-        <p className="text-[12px] text-[var(--muted)]">原文按整句带上，不再从一句中间按字数砍掉。</p>
+              </div>
+              <p className="mt-3 text-[12px] text-[var(--muted)]">原文按整句带上，不再从一句中间按字数砍掉。</p>
+              <button
+                type="button"
+                className="mt-4 rounded border border-[var(--line)] px-3 py-1"
+                onClick={() => setSettingsOpen(false)}
+              >
+                关闭
+              </button>
+            </div>
+          </div>
+        ) : null}
         <label className="flex items-center gap-2 text-[13px]">
           <input
             type="checkbox"
@@ -634,45 +830,117 @@ export function MindPanel({ libraryId, busy, onBusy, onError, onHint }: Props) {
         <p className="text-[12px] text-[var(--muted)]">
           新加或改过的资料，点一次即可。没变的段落会跳过，不用从头重做。删掉的资料会自动从这张图拿掉。
         </p>
-        {graph?.nodes.length ? (
-          <div className="flex h-[560px] gap-3">
-            <div className="relative min-w-0 flex-1 overflow-hidden rounded-xl border border-[var(--line)] bg-white">
+        {!graph?.nodes.length ? (
+          <p className="text-[13px] text-[var(--muted)]">还没有关系。整理之后会出现在这里。</p>
+        ) : sheet === "graph" ? (
+          <div className="flex h-[520px] min-h-0 gap-3">
+            <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden rounded-xl border border-[var(--line)] bg-white">
               <MindGraph graph={graph} picked={picked} onPick={setPicked} />
               <p className="pointer-events-none absolute bottom-2 left-3 text-[11px] text-[var(--muted)]">
-                点会自己散开，名字写在旁边。拖点可以拉开，滚轮放大。右边是全部名字。
+                点会自己散开，名字写在旁边。拖点可以拉开，滚轮放大。
               </p>
             </div>
-            <aside className="w-[320px] shrink-0 overflow-auto rounded-xl border border-[var(--line)] bg-white p-3 text-[13px] leading-6">
+            <aside className="flex h-full min-h-0 w-[300px] shrink-0 flex-col overflow-hidden rounded-xl border border-[var(--line)] bg-white text-[13px]">
+              <div className="min-h-0 flex-1 overflow-auto p-3 leading-6">
+                {pickedInfo ? (
+                  <>
+                    <p className="font-medium">{pickedInfo.title}</p>
+                    {pickedInfo.also ? (
+                      <p className="text-[var(--muted)]">
+                        同一个：
+                        {pickedInfo.also
+                          .split("\n")
+                          .filter(Boolean)
+                          .join("、")}
+                      </p>
+                    ) : null}
+                    {files.size ? (
+                      [...files.entries()].map(([file, rows]) => (
+                        <div key={file} className="mt-3 border-t border-[var(--line)] pt-2">
+                          <p className="text-[var(--text)]">{file}</p>
+                          {rows.map((row, index) => (
+                            <p key={`${file}-${index}`} className="mt-1 text-[var(--muted)]">
+                              {row.relation ? `${row.relation}：` : ""}
+                              {row.quote}
+                            </p>
+                          ))}
+                          {picturesFor(rows, graph?.images || []).map((img) => (
+                            <img
+                              key={img.id}
+                              src={img.url}
+                              alt={img.alt || "图"}
+                              title={img.alt || img.text || "图"}
+                              className="mt-2 max-h-28 rounded border border-[var(--line)]"
+                            />
+                          ))}
+                        </div>
+                      ))
+                    ) : (
+                      <p className="mt-2 text-[var(--muted)]">这里没有留下原句。</p>
+                    )}
+                  </>
+                ) : (
+                  <p className="text-[var(--muted)]">点一个点或一条线，这里会列出是哪份资料、原句是什么。</p>
+                )}
+              </div>
+            </aside>
+          </div>
+        ) : sheet === "entity" ? (
+          <div className="flex h-[520px] min-h-0 overflow-hidden rounded-xl border border-[var(--line)] bg-white">
+            <div className="flex w-[240px] shrink-0 flex-col border-r border-[var(--line)] p-3">
+              <input
+                value={entityQuery}
+                onChange={(event) => setEntityQuery(event.target.value)}
+                placeholder="找一个名字"
+                className="h-7 rounded border border-[var(--line)] bg-transparent px-2 text-[12px]"
+              />
+              <div className="mt-2 min-h-0 flex-1 overflow-auto text-[13px]">
+                {[...kindGroups.entries()].map(([kind, nodes]) => {
+                  const shown = nodes.filter(
+                    (node) => !entityText || node.name.includes(entityText) || (node.also_names || "").includes(entityText),
+                  );
+                  if (entityText && !shown.length) return null;
+                  const opened = openKind === kind || !!entityText;
+                  return (
+                    <div key={kind || "plain"} className="mt-2">
+                      <button
+                        type="button"
+                        className="text-left"
+                        onClick={() => setOpenKind(openKind === kind ? "" : kind)}
+                      >
+                        {kindLabel(kind)} · 共 {nodes.length}
+                      </button>
+                      {opened
+                        ? shown.map((node) => (
+                            <button
+                              key={node.id}
+                              type="button"
+                              className={`mt-1 block w-full truncate text-left text-[12px] ${picked?.kind === "node" && picked.id === node.id ? "text-[var(--text)]" : "text-[var(--muted)]"}`}
+                              onClick={() => setPicked({ kind: "node", id: node.id })}
+                            >
+                              {node.name}
+                            </button>
+                          ))
+                        : null}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+            <div className="min-w-0 flex-1 overflow-auto p-4 text-[13px] leading-6">
               {pickedInfo ? (
                 <>
-                  <p className="font-medium">{pickedInfo.title}</p>
-                  {pickedInfo.also ? (
-                    <p className="text-[var(--muted)]">
-                      同一个：
-                      {pickedInfo.also
-                        .split("\n")
-                        .filter(Boolean)
-                        .join("、")}
-                    </p>
-                  ) : null}
+                  <p className="text-[15px] font-medium">{pickedInfo.title}</p>
+                  {pickedInfo.also ? <p className="text-[var(--muted)]">同一个：{pickedInfo.also.split("\n").filter(Boolean).join("、")}</p> : null}
                   {files.size ? (
                     [...files.entries()].map(([file, rows]) => (
                       <div key={file} className="mt-3 border-t border-[var(--line)] pt-2">
-                        <p className="text-[var(--text)]">{file}</p>
+                        <p>{file}</p>
                         {rows.map((row, index) => (
                           <p key={`${file}-${index}`} className="mt-1 text-[var(--muted)]">
                             {row.relation ? `${row.relation}：` : ""}
                             {row.quote}
                           </p>
-                        ))}
-                        {picturesFor(rows, graph?.images || []).map((img) => (
-                          <img
-                            key={img.id}
-                            src={img.url}
-                            alt={img.alt || "图"}
-                            title={img.alt || img.text || "图"}
-                            className="mt-2 max-h-28 rounded border border-[var(--line)]"
-                          />
                         ))}
                       </div>
                     ))
@@ -681,43 +949,55 @@ export function MindPanel({ libraryId, busy, onBusy, onError, onHint }: Props) {
                   )}
                 </>
               ) : (
-                <p className="text-[var(--muted)]">点一个点或一条线，这里会列出是哪份资料、原句是什么。</p>
+                <p className="text-[var(--muted)]">先点开一个种类，再点一个名字。这里只按图上已有的种类分，不另外编类。</p>
               )}
-              <div className="mt-3 border-t border-[var(--line)] pt-2">
-                <p className="text-[12px] text-[var(--muted)]">全部名字，共 {graph.nodes.length} 个</p>
-                {[...graph.nodes]
-                  .sort((left, right) => left.name.localeCompare(right.name, "zh"))
-                  .map((node) => (
-                    <button
-                      key={node.id}
-                      type="button"
-                      className={`mt-1 block w-full truncate text-left text-[12px] ${picked?.kind === "node" && picked.id === node.id ? "text-[var(--text)]" : "text-[var(--muted)]"}`}
-                      onClick={() => setPicked({ kind: "node", id: node.id })}
-                    >
-                      {node.name}
-                    </button>
-                  ))}
-              </div>
-            </aside>
+            </div>
           </div>
         ) : (
-          <p className="text-[13px] text-[var(--muted)]">还没有关系。整理之后会出现在这里。</p>
+          <div className="max-h-[520px] overflow-auto rounded-xl border border-[var(--line)] bg-white p-4 text-[13px] leading-6">
+            <p className="text-[var(--muted)]">同一对点上有不同说法时，并列在这里。不判断哪句算数。</p>
+            {clashes.length ? (
+              clashes.map((group) => (
+                <div key={group.key} className="mt-3 border-t border-[var(--line)] pt-3">
+                  <p className="font-medium">
+                    {group.left} · {group.right}
+                  </p>
+                  {group.rows.map((row, index) => (
+                    <p key={`${group.key}-${index}`} className="mt-1 text-[var(--muted)]">
+                      {row.relation}
+                      {row.inferred ? "（推断）" : ""}
+                      {row.file ? ` · ${row.file}` : ""}
+                      {row.quote ? `：${row.quote}` : ""}
+                    </p>
+                  ))}
+                </div>
+              ))
+            ) : (
+              <p className="mt-3">没有并列的不同说法。</p>
+            )}
+          </div>
         )}
-        <textarea
-          className="min-h-[88px] rounded border border-[var(--line)] bg-transparent px-3 py-2 text-[13px]"
-          placeholder="只问这张图谱，例如：这两份资料是怎么连上的？"
-          value={question}
-          onChange={(event) => setQuestion(event.target.value)}
-        />
-        <button
-          type="button"
-          className="w-fit rounded border border-[var(--line)] px-3 py-1 text-[13px]"
-          disabled={busy || !question.trim()}
-          onClick={() => void onAsk()}
-        >
-          深度提问
-        </button>
-        {reply ? <MindReplyView reply={reply} /> : null}
+        <div className="flex items-end gap-2">
+          <textarea
+            className="min-h-[72px] flex-1 rounded border border-[var(--line)] bg-transparent px-3 py-2 text-[13px]"
+            placeholder="只问这张图谱，例如：这两份资料是怎么连上的？"
+            value={question}
+            onChange={(event) => setQuestion(event.target.value)}
+          />
+          <button
+            type="button"
+            className="shrink-0 rounded border border-[var(--line)] px-3 py-2 text-[13px]"
+            disabled={busy || !question.trim()}
+            onClick={() => void onAsk()}
+          >
+            深度提问
+          </button>
+        </div>
+        {reply ? (
+          <div className="max-h-80 overflow-auto">
+            <MindReplyView reply={reply} />
+          </div>
+        ) : null}
       </div>
     </section>
   );
