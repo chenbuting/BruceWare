@@ -657,22 +657,188 @@ def _graph_text(view: dict[str, Any]) -> str:
     return "\n".join(lines)[:12000]
 
 
+def _node_labels(node: dict[str, Any]) -> list[str]:
+    """一个点自己的名字，加上已经收在一起的其他叫法。"""
+
+    labels = [str(node.get("name") or "")]
+    labels.extend(str(node.get("also_names") or "").splitlines())
+    return [part.strip() for part in labels if part.strip()]
+
+
 def _names_on_graph(view: dict[str, Any]) -> list[str]:
     """图谱上已经有的名字。用来在正文里找它们附近的原句。"""
 
     names: list[str] = []
     seen: set[str] = set()
     for node in view["nodes"]:
-        parts = [str(node.get("name") or "")]
-        parts.extend(str(node.get("also_names") or "").splitlines())
-        for part in parts:
-            name = part.strip()
-            key = re.sub(r"\s+", "", name).casefold()
+        for name in _node_labels(node):
+            key = plain_name(name)
             if len(key) < 2 or key in seen:
                 continue
             seen.add(key)
             names.append(name)
     return names
+
+
+def _question_marks(question: str) -> list[str]:
+    """从问句里切出连续的一段段文字。长的排在前面，不靠固定词表。"""
+
+    marks: list[str] = []
+    seen: set[str] = set()
+    for token in re.findall(r"[a-z0-9]{2,}|[\u4e00-\u9fff]{2,}", plain_name(question)):
+        sizes = range(min(len(token), 8), 1, -1)
+        for size in sizes:
+            pieces = [token] if size == len(token) else [token[index : index + size] for index in range(len(token) - size + 1)]
+            for piece in pieces:
+                if piece in seen:
+                    continue
+                seen.add(piece)
+                marks.append(piece)
+    return marks
+
+
+def _evidence_node_ids(item: dict[str, Any], edge_ends: dict[int, tuple[int, int]]) -> list[int]:
+    """一条原句挂在点上，或挂在一条关系的两端。"""
+
+    if item.get("node_id"):
+        return [int(item["node_id"])]
+    ends = edge_ends.get(int(item.get("edge_id") or 0))
+    if not ends:
+        return []
+    return [ends[0], ends[1]]
+
+
+def _start_ids(question: str, view: dict[str, Any]) -> list[int]:
+    """问句点到的人和事。先对名字，对不上再看哪条原句里出现了问句里的字。"""
+
+    asked = plain_name(question)
+    direct: list[int] = []
+    for node in view["nodes"]:
+        if any(len(plain_name(label)) >= 2 and plain_name(label) in asked for label in _node_labels(node)):
+            direct.append(int(node["id"]))
+    if direct:
+        return direct[:8]
+    edge_ends = {int(edge["id"]): (int(edge["src_id"]), int(edge["dst_id"])) for edge in view["edges"]}
+    by_len: dict[int, list[str]] = {}
+    for mark in _question_marks(question):
+        by_len.setdefault(len(mark), []).append(mark)
+    for length in sorted(by_len, reverse=True):
+        ranked: list[tuple[int, list[int]]] = []
+        for mark in by_len[length]:
+            matched: list[int] = []
+            for item in view["evidence"]:
+                if mark not in plain_name(str(item.get("quote") or "")):
+                    continue
+                for node_id in _evidence_node_ids(item, edge_ends):
+                    if node_id not in matched:
+                        matched.append(node_id)
+            if matched:
+                ranked.append((len(matched), matched))
+        if not ranked:
+            continue
+        ranked.sort(key=lambda item: item[0])
+        ids: list[int] = []
+        for _count, matched in ranked:
+            for node_id in matched:
+                if node_id not in ids:
+                    ids.append(node_id)
+                if len(ids) >= 8:
+                    return ids
+        return ids
+    return []
+
+
+def _starts_beside_question(db: Session, library: KbLibrary, question: str, view: dict[str, Any]) -> list[int]:
+    """问句里的字在正文里挨着哪个点，就从那个点出发。"""
+
+    labels: list[tuple[str, int]] = []
+    for node in view["nodes"]:
+        for label in _node_labels(node):
+            key = plain_name(label)
+            if len(key) >= 2:
+                labels.append((key, int(node["id"])))
+    if not labels:
+        return []
+    rows = db.scalars(
+        select(KbDocument).where(KbDocument.library_id == library.id, KbDocument.disabled == 0)
+    ).all()
+    blobs = [f"{row.search_text or ''}\n{row.clean_text or ''}" for row in rows]
+    asked = plain_name(question)
+    chosen: list[int] = []
+    best_rank: tuple[int, int] | None = None
+    for mark in _question_marks(question):
+        place = asked.find(mark)
+        if place < 0:
+            continue
+        ids: list[int] = []
+        for blob in blobs:
+            start = 0
+            found = 0
+            while found < 2:
+                pos = blob.find(mark, start)
+                if pos < 0:
+                    break
+                piece = plain_name(blob[max(0, pos - 20) : pos + 60])
+                found_keys = [key for key, _node_id in labels if key in piece]
+                for key, node_id in labels:
+                    if key not in found_keys or node_id in ids:
+                        continue
+                    if any(key != other and key in other for other in found_keys):
+                        continue
+                    ids.append(node_id)
+                start = pos + max(len(mark), 1)
+                found += 1
+        if not ids:
+            continue
+        rank = (place, len(ids))
+        if best_rank is None or rank < best_rank:
+            best_rank = rank
+            chosen = ids
+    return chosen[:8]
+
+
+def _focus_view(
+    db: Session,
+    library: KbLibrary,
+    question: str,
+    view: dict[str, Any],
+) -> tuple[dict[str, Any], list[int]]:
+    """从问句对上的点出发，沿关系最多再走 3 步。只留下这几步里的点、线和原句。"""
+
+    starts = _start_ids(question, view) or _starts_beside_question(db, library, question, view)
+    empty = {"nodes": [], "edges": [], "evidence": []}
+    if not starts:
+        return empty, []
+    node_ids = set(starts)
+    edge_ids: set[int] = set()
+    frontier = set(starts)
+    for _step in range(3):
+        nxt: set[int] = set()
+        for edge in view["edges"]:
+            src_id = int(edge["src_id"])
+            dst_id = int(edge["dst_id"])
+            if src_id not in frontier and dst_id not in frontier:
+                continue
+            edge_ids.add(int(edge["id"]))
+            for side in (src_id, dst_id):
+                if side not in node_ids:
+                    node_ids.add(side)
+                    nxt.add(side)
+            if len(node_ids) >= 40:
+                break
+        frontier = nxt
+        if not frontier or len(node_ids) >= 40:
+            break
+    focused = {
+        "nodes": [node for node in view["nodes"] if int(node["id"]) in node_ids],
+        "edges": [edge for edge in view["edges"] if int(edge["id"]) in edge_ids],
+        "evidence": [
+            item
+            for item in view["evidence"]
+            if int(item.get("node_id") or 0) in node_ids or int(item.get("edge_id") or 0) in edge_ids
+        ],
+    }
+    return focused, starts
 
 
 def _windows_for(text: str, names: list[str], limit: int = 1800) -> str:
@@ -702,21 +868,36 @@ def _windows_for(text: str, names: list[str], limit: int = 1800) -> str:
     return "\n".join(pieces)[:limit]
 
 
-def _sources_near_graph(db: Session, library: KbLibrary, view: dict[str, Any]) -> str:
-    """只摘图谱上这些名字附近的正文，给补隐藏关联用。不走原来的检索。"""
+def _sources_near_graph(
+    db: Session,
+    library: KbLibrary,
+    view: dict[str, Any],
+    prefer_ids: list[int] | None = None,
+) -> str:
+    """只摘这几步里的名字附近的正文。问句对上的点先看。不走原来的检索。"""
 
     names = _names_on_graph(view)
     if not names:
         return ""
+    prefer = set(prefer_ids or [])
+    prefer_names = [name for node in view["nodes"] if int(node["id"]) in prefer for name in _node_labels(node)]
     multimodal = mind_multimodal_enabled(library)
     rows = db.scalars(
         select(KbDocument)
         .where(KbDocument.library_id == library.id, KbDocument.disabled == 0)
         .order_by(KbDocument.id.asc())
     ).all()
+
+    def _rank(row: KbDocument) -> int:
+        blob = f"{row.title or ''}\n{row.file_name or ''}\n{row.search_text or ''}\n{row.clean_text or ''}"
+        return 0 if any(name in blob for name in prefer_names) else 1
+
     parts: list[str] = []
     total = 0
-    for row in rows:
+    for row in sorted(rows, key=_rank):
+        blob = f"{row.title or ''}\n{row.file_name or ''}\n{row.search_text or ''}\n{row.clean_text or ''}"
+        if not any(name in blob for name in names):
+            continue
         text = document_source(db, row, multimodal)
         chunk = _windows_for(text, names)
         if not chunk:
@@ -738,7 +919,10 @@ def ask_graph(db: Session, library: KbLibrary, question: str) -> dict[str, Any]:
         return {"answer": "目录里还没有内容。请先整理深度目录。", "hops": []}
     if not llm_public().get("has_key"):
         return {"answer": "请先在设置里填写 AI Key。", "hops": []}
-    near = _sources_near_graph(db, library, view)
+    focused, starts = _focus_view(db, library, question, view)
+    if not focused["nodes"]:
+        return {"answer": "目录里没有对上的人和事，到这里停下。", "hops": []}
+    near = _sources_near_graph(db, library, focused, starts)
     messages = [
         {
             "role": "system",
@@ -755,7 +939,7 @@ def ask_graph(db: Session, library: KbLibrary, question: str) -> dict[str, Any]:
         {
             "role": "user",
             "content": (
-                f"问题：{question}\n\n图谱：\n{_graph_text(view)}"
+                f"问题：{question}\n\n图谱：\n{_graph_text(focused)}"
                 + (f"\n\n正文：\n{near}" if near else "")
             ),
         },
@@ -816,15 +1000,34 @@ def _save_new_edges(db: Session, library_id: int, library: KbLibrary, edges: lis
         dst = _node(db, library_id, "entity", str(item.get("dst") or ""), groups)
         if src is None or dst is None or src.id == dst.id:
             continue
-        edge = KbMindEdge(
-            library_id=library_id,
-            src_id=src.id,
-            dst_id=dst.id,
-            relation=str(item.get("relation") or "相关")[:80],
-            inferred=1,
+        relation = str(item.get("relation") or "相关")[:80]
+        quote_text = quote.strip()[:500]
+        edge = db.scalar(
+            select(KbMindEdge).where(
+                KbMindEdge.library_id == library_id,
+                KbMindEdge.src_id == src.id,
+                KbMindEdge.dst_id == dst.id,
+                KbMindEdge.relation == relation,
+            )
         )
-        db.add(edge)
-        db.flush()
+        if edge is None:
+            edge = KbMindEdge(
+                library_id=library_id,
+                src_id=src.id,
+                dst_id=dst.id,
+                relation=relation,
+                inferred=1,
+            )
+            db.add(edge)
+            db.flush()
+        held = db.scalar(
+            select(KbMindEvidence.id).where(
+                KbMindEvidence.edge_id == edge.id,
+                KbMindEvidence.quote == quote_text,
+            )
+        )
+        if held is not None:
+            continue
         _evidence(db, library_id, document_id, quote, None, edge.id, "ask")
         added += 1
     return added
