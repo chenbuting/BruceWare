@@ -657,8 +657,70 @@ def compile_library(db: Session, library: KbLibrary) -> dict[str, Any]:
     return {"items": items, "multimodal": multimodal}
 
 
+def _community_ids(node_ids: list[int], edges: list[tuple[int, int]]) -> dict[int, int]:
+    """一层 Louvain：连得紧的点收成一群。单独的点是 -1。提问和页面用同一套。"""
+
+    degree = {node_id: 0 for node_id in node_ids}
+    neigh: dict[int, dict[int, int]] = {node_id: {} for node_id in node_ids}
+    for src_id, dst_id in edges:
+        if src_id == dst_id or src_id not in degree or dst_id not in degree:
+            continue
+        neigh[src_id][dst_id] = neigh[src_id].get(dst_id, 0) + 1
+        neigh[dst_id][src_id] = neigh[dst_id].get(src_id, 0) + 1
+        degree[src_id] += 1
+        degree[dst_id] += 1
+    link_count = sum(degree.values()) / 2
+    if link_count <= 0:
+        return {node_id: -1 for node_id in node_ids}
+    comm = {node_id: node_id for node_id in node_ids}
+    total = dict(degree)
+    for _round in range(8):
+        moved = False
+        for node_id in node_ids:
+            if degree[node_id] == 0:
+                continue
+            here = comm[node_id]
+            toward: dict[int, int] = {}
+            for other, weight in neigh[node_id].items():
+                mark = comm[other]
+                toward[mark] = toward.get(mark, 0) + weight
+            stay = toward.get(here, 0)
+            best = here
+            best_gain = 0.0
+            for mark, weight in toward.items():
+                if mark == here:
+                    continue
+                enter = weight / link_count - (total.get(mark, 0) * degree[node_id]) / (2 * link_count * link_count)
+                leave = stay / link_count - ((total[here] - degree[node_id]) * degree[node_id]) / (2 * link_count * link_count)
+                gain = enter - leave
+                if gain > best_gain:
+                    best_gain = gain
+                    best = mark
+            if best != here:
+                total[here] -= degree[node_id]
+                total[best] = total.get(best, 0) + degree[node_id]
+                comm[node_id] = best
+                moved = True
+        if not moved:
+            break
+    groups: dict[int, list[int]] = {}
+    for node_id, mark in comm.items():
+        groups.setdefault(mark, []).append(node_id)
+    numbered: dict[int, int] = {}
+    community = 0
+    for members in groups.values():
+        if len(members) < 2:
+            for node_id in members:
+                numbered[node_id] = -1
+            continue
+        for node_id in members:
+            numbered[node_id] = community
+        community += 1
+    return numbered
+
+
 def graph_view(db: Session, library_id: int) -> dict[str, Any]:
-    """给页面看的点和边。"""
+    """给页面看的点和边。社区编号提问时也会用。"""
 
     nodes = db.scalars(select(KbMindNode).where(KbMindNode.library_id == library_id).order_by(KbMindNode.id.asc())).all()
     edges = db.scalars(select(KbMindEdge).where(KbMindEdge.library_id == library_id).order_by(KbMindEdge.id.asc())).all()
@@ -667,9 +729,16 @@ def graph_view(db: Session, library_id: int) -> dict[str, Any]:
     ).all()
     docs = db.scalars(select(KbDocument).where(KbDocument.library_id == library_id)).all()
     titles = {row.id: row.title or row.file_name or "" for row in docs}
+    communities = _community_ids([row.id for row in nodes], [(row.src_id, row.dst_id) for row in edges])
     return {
         "nodes": [
-            {"id": row.id, "kind": row.kind, "name": row.name, "also_names": row.also_names or ""}
+            {
+                "id": row.id,
+                "kind": row.kind,
+                "name": row.name,
+                "also_names": row.also_names or "",
+                "community": communities.get(row.id, -1),
+            }
             for row in nodes
         ],
         "edges": [
@@ -932,7 +1001,7 @@ def _focus_view(
     view: dict[str, Any],
     limits: dict[str, int],
 ) -> tuple[dict[str, Any], list[int]]:
-    """从问句对上的点出发，沿关系再走指定的步数。只留下这几步里的点、线和原句。"""
+    """先收下问句所在的社区，再沿关系走出这一群。只留下这些点和原句。"""
 
     start_limit = limits["starts"]
     node_limit = limits["node_cap"]
@@ -943,9 +1012,21 @@ def _focus_view(
     empty = {"nodes": [], "edges": [], "evidence": []}
     if not starts:
         return empty, []
+    comm_of = {int(node["id"]): int(node.get("community") if node.get("community") is not None else -1) for node in view["nodes"]}
+    wanted = {comm_of.get(node_id, -1) for node_id in starts}
+    wanted.discard(-1)
     node_ids = set(starts)
+    for node in view["nodes"]:
+        if comm_of.get(int(node["id"]), -1) not in wanted:
+            continue
+        node_ids.add(int(node["id"]))
+        if len(node_ids) >= node_limit:
+            break
     edge_ids: set[int] = set()
-    frontier = set(starts)
+    for edge in view["edges"]:
+        if int(edge["src_id"]) in node_ids and int(edge["dst_id"]) in node_ids:
+            edge_ids.add(int(edge["id"]))
+    frontier = set(node_ids)
     for _step in range(limits["hops"]):
         nxt: set[int] = set()
         for edge in view["edges"]:
@@ -1057,7 +1138,8 @@ def ask_graph(db: Session, library: KbLibrary, question: str, hops: int | None =
         {
             "role": "system",
             "content": (
-                "你沿图谱回答。先把同一个对象的不同叫法当成同一个，再沿关系多跳，把几跳合成结论。"
+                "你沿图谱回答。图谱先是问句所在的那一群连得紧的点，再沿关系走出这一群。"
+                "先把同一个对象的不同叫法当成同一个，再把这几跳合成结论。"
                 "问句只说了大类、没点名是哪一种时，把对得上的几种按原文叫法分成几跳，不要用一种顶替另一种，也不要只挑一个。"
                 "图谱里没有现成的边时，只有下面正文里真有原句，才可以补一条隐藏关联。"
                 "原文里写了就要写进答案，不要因为像个人信息就整段不说。"

@@ -156,61 +156,20 @@ function degreeOf(graph: KbMindGraph) {
   return degree;
 }
 
-/** 按互相连接给点分社区。单独一个点不算一个社区。 */
+/** 页面上的社区编号来自后端，和提问用的是同一套。 */
 function communityOf(graph: KbMindGraph) {
-  const ids = graph.nodes.map((node) => node.id);
-  const neighbors = new Map<number, number[]>();
-  for (const id of ids) neighbors.set(id, []);
-  for (const edge of graph.edges) {
-    if (edge.src_id === edge.dst_id) continue;
-    neighbors.get(edge.src_id)?.push(edge.dst_id);
-    neighbors.get(edge.dst_id)?.push(edge.src_id);
-  }
-  const label = new Map(ids.map((id) => [id, id]));
-  for (let round = 0; round < 6; round += 1) {
-    let changed = false;
-    for (const id of ids) {
-      const near = neighbors.get(id) || [];
-      if (!near.length) continue;
-      const count = new Map<number, number>();
-      for (const other of near) {
-        const mark = label.get(other) ?? other;
-        count.set(mark, (count.get(mark) || 0) + 1);
-      }
-      let best = label.get(id) ?? id;
-      let bestCount = -1;
-      for (const [mark, times] of count) {
-        if (times > bestCount || (times === bestCount && mark < best)) {
-          best = mark;
-          bestCount = times;
-        }
-      }
-      if (best !== label.get(id)) {
-        label.set(id, best);
-        changed = true;
-      }
-    }
-    if (!changed) break;
-  }
-  const groups = new Map<number, number[]>();
-  for (const id of ids) {
-    const mark = label.get(id) ?? id;
-    const list = groups.get(mark) || [];
-    list.push(id);
-    groups.set(mark, list);
-  }
   const colorOf = new Map<number, number>();
-  let communities = 0;
-  for (const members of groups.values()) {
-    if (members.length < 2) {
-      for (const id of members) colorOf.set(id, -1);
+  const seen = new Set<number>();
+  for (const node of graph.nodes) {
+    const mark = node.community ?? -1;
+    if (mark < 0) {
+      colorOf.set(node.id, -1);
       continue;
     }
-    const paint = communities % COMMUNITY_COLORS.length;
-    communities += 1;
-    for (const id of members) colorOf.set(id, paint);
+    seen.add(mark);
+    colorOf.set(node.id, mark % COMMUNITY_COLORS.length);
   }
-  return { colorOf, communities };
+  return { colorOf, communities: seen.size };
 }
 
 /** 图上已有的种类。没有就用原来的字，不另外编分类。 */
@@ -235,14 +194,18 @@ function conflictGroups(graph: KbMindGraph) {
     held.edges.push(edge);
     buckets.set(key, held);
   }
-  const groups: { key: string; left: string; right: string; rows: ConflictRow[] }[] = [];
+  const community = new Map(graph.nodes.map((node) => [node.id, node.community ?? -1]));
+  const groups: { key: string; left: string; right: string; same: boolean; rows: ConflictRow[] }[] = [];
   for (const [key, bucket] of buckets) {
     const relations = new Set(bucket.edges.map((edge) => edge.relation));
     if (relations.size < 2) continue;
+    const leftMark = community.get(bucket.leftId) ?? -1;
+    const rightMark = community.get(bucket.rightId) ?? -1;
     groups.push({
       key,
       left: names.get(bucket.leftId) || "未命名",
       right: names.get(bucket.rightId) || "未命名",
+      same: leftMark >= 0 && leftMark === rightMark,
       rows: bucket.edges.map((edge) => {
         const evidence = graph.evidence.find((item) => item.edge_id === edge.id && item.quote);
         return {
@@ -254,6 +217,7 @@ function conflictGroups(graph: KbMindGraph) {
       }),
     });
   }
+  groups.sort((left, right) => Number(right.same) - Number(left.same));
   return groups;
 }
 
@@ -955,12 +919,13 @@ export function MindPanel({ libraryId, busy, onBusy, onError, onHint }: Props) {
           </div>
         ) : (
           <div className="max-h-[520px] overflow-auto rounded-xl border border-[var(--line)] bg-white p-4 text-[13px] leading-6">
-            <p className="text-[var(--muted)]">同一对点上有不同说法时，并列在这里。不判断哪句算数。</p>
+            <p className="text-[var(--muted)]">先看同一社区里的不同说法，再看跨了社区的。并列放着，不判断哪句算数。</p>
             {clashes.length ? (
               clashes.map((group) => (
                 <div key={group.key} className="mt-3 border-t border-[var(--line)] pt-3">
                   <p className="font-medium">
                     {group.left} · {group.right}
+                    <span className="ml-2 text-[12px] font-normal text-[var(--muted)]">{group.same ? "同一社区" : "跨了社区"}</span>
                   </p>
                   {group.rows.map((row, index) => (
                     <p key={`${group.key}-${index}`} className="mt-1 text-[var(--muted)]">

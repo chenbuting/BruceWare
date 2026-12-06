@@ -369,7 +369,7 @@ export type KbAskResult = {
   hold_images?: boolean;
 };
 
-export type KbMindNode = { id: number; kind: string; name: string; also_names?: string };
+export type KbMindNode = { id: number; kind: string; name: string; also_names?: string; community?: number };
 export type KbMindEdge = { id: number; src_id: number; dst_id: number; relation: string; inferred: boolean };
 export type KbMindEvidence = {
   id: number;
