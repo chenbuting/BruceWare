@@ -2077,6 +2077,25 @@ export function KbPage() {
                       </div>
                     ) : null}
                     <p className="mt-1.5 text-[10.5px] text-[var(--muted)]">相关度 {Math.round((hit.score || 0) * 100)}%</p>
+                    {hit.score_bars?.length ? (
+                      <div className="mt-2">
+                        <p className="mb-1 text-[10px] text-[var(--muted)]">各段分数，深色是这次留下的</p>
+                        {hit.score_bars.map((bar) => {
+                          const top = Math.max(...hit.score_bars!.map((item) => item.score), 0.001);
+                          const width = Math.max(4, Math.round((bar.score / top) * 100));
+                          const label = bar.figures.length ? `图${bar.figures.join("、")}` : "文字";
+                          return (
+                            <div key={bar.index} className="mt-1 flex items-center gap-1.5 text-[10px]" title={bar.kept ? "这次留下" : "这次没留"}>
+                              <span className="w-16 shrink-0 truncate text-[var(--muted)]">{label}</span>
+                              <span className="h-1.5 min-w-0 flex-1 bg-[var(--bg)]">
+                                <span className="block h-full" style={{ width: `${width}%`, background: bar.kept ? "var(--ok)" : "var(--line)" }} />
+                              </span>
+                              <span className="w-7 shrink-0 text-right text-[var(--muted)]">{Math.round(bar.score * 100)}</span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : null}
                   </div>
                 ))
               ) : (

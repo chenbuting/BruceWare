@@ -328,6 +328,13 @@ export type KbDocAsset = {
   vector_hint?: string;
 };
 
+export type KbScoreBar = {
+  index: number;
+  score: number;
+  kept: boolean;
+  figures: string[];
+};
+
 export type KbAskHit = {
   id: number;
   title: string;
@@ -335,6 +342,7 @@ export type KbAskHit = {
   images?: KbAskImage[];
   preview?: string;
   image_count?: number;
+  score_bars?: KbScoreBar[];
 };
 
 export type KbAskKind = "answer" | "checklist" | "materials";

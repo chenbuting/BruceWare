@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -30,9 +31,11 @@ _PER_DOC_CHUNKS = 3
 _INDEX_GAP = 1
 _ASK_CHUNK_LIMIT = 10
 
-# 一份资料：最高分，以及候选块 (块序号, 分数, 正文)
+# 一份资料：最高分，选中的块 (块序号, 分数, 正文)，以及给页面画的分数条
 type ChunkPick = tuple[int, float, str]
-type DocHits = dict[int, tuple[float, list[ChunkPick]]]
+type DocHits = dict[int, tuple[float, list[ChunkPick], list[dict]]]
+
+_FIG_NO = re.compile(r"图\s*(\d+)")
 
 
 def _index_parts(row: KbDocument, body: str, size: int, overlap: int, limit: int) -> list[str]:
@@ -334,6 +337,52 @@ def index_document(db: Session, row: KbDocument, force: bool = False) -> str:
     return "updated"
 
 
+def _point_at(ordered: list[float], fraction: float) -> float:
+    """有序数列上的分位点。"""
+
+    if not ordered:
+        return 0.0
+    pos = (len(ordered) - 1) * fraction
+    index = max(0, min(len(ordered) - 1, int(round(pos))))
+    return ordered[index]
+
+
+def _step_box(steps: list[float]) -> tuple[float, float]:
+    """画出台阶的箱子。最高那一级不参与，免得后面更大的落差把前面的断崖盖住。"""
+
+    ordered = sorted(steps)
+    if len(ordered) >= 3:
+        ordered = ordered[:-1]
+    return _point_at(ordered, 0.25), _point_at(ordered, 0.75)
+
+
+def _clump_size(scores: list[float]) -> int | None:
+    """分数从高到低排好后，断崖上面的算一团。
+
+    某一级要同时满足两件才算断崖：高出箱子上沿 1.5 倍箱高，并且比其余台阶加起来都高。
+    只是比旁边的小台阶高一点、其余落差加起来更大，这些分还挤在一团，整团留下。
+    每一级都差不多高就返回空，调用方仍留原来的最高几段。
+    """
+
+    if len(scores) <= _PER_DOC_CHUNKS:
+        return None
+    head = scores[: _ASK_CHUNK_LIMIT + 1]
+    steps = [head[i] - head[i + 1] for i in range(len(head) - 1)]
+    if len(steps) < 2:
+        return None
+    low, high = _step_box(steps)
+    fence = high + 1.5 * (high - low)
+    biggest = max(steps)
+    rest = sum(steps) - biggest
+    for index, gap in enumerate(steps):
+        if gap > fence and gap > rest:
+            return min(index + 1, _ASK_CHUNK_LIMIT)
+    second = sorted(steps, reverse=True)[1]
+    if biggest <= second or biggest > rest:
+        return None
+    return min(len(head), _ASK_CHUNK_LIMIT)
+
+
 def _pick_spread(scored: list[ChunkPick], limit: int = _PER_DOC_CHUNKS, gap: int = _INDEX_GAP) -> list[ChunkPick]:
     """按分数取块，彼此隔开，避免全挤在目录附近。"""
 
@@ -531,6 +580,43 @@ def _sync_chunks(chunks: list[KbChunk], profile: str) -> None:
     replace_document_vectors(chunks[0].library_id, chunks[0].document_id, profile, rows)
 
 
+def _bar_figures(text: str) -> list[str]:
+    """这段里出现的图号。只留数字，不带正文。"""
+
+    return sorted(set(_FIG_NO.findall(text or "")), key=lambda item: int(item))
+
+
+def _score_bars(candidates: list[ChunkPick], selected: list[ChunkPick]) -> list[dict]:
+    """给提问页画分数条。深色是留下的段，浅色是同一份里没留下的。"""
+
+    kept = {item[0] for item in selected}
+    rows: list[dict] = []
+    seen: set[int] = set()
+    for index, score, text in candidates[: _ASK_CHUNK_LIMIT + 1]:
+        seen.add(index)
+        rows.append(
+            {
+                "index": index,
+                "score": round(float(score), 3),
+                "kept": index in kept,
+                "figures": _bar_figures(text),
+            }
+        )
+    for index, score, text in selected:
+        if index in seen:
+            continue
+        rows.append(
+            {
+                "index": index,
+                "score": round(float(score), 3),
+                "kept": True,
+                "figures": _bar_figures(text),
+            }
+        )
+    rows.sort(key=lambda item: item["score"], reverse=True)
+    return rows
+
+
 def _best_from_grouped(grouped: dict[int, list[ChunkPick]]) -> DocHits:
     best: DocHits = {}
     for document_id, items in grouped.items():
@@ -539,9 +625,10 @@ def _best_from_grouped(grouped: dict[int, list[ChunkPick]]) -> DocHits:
         if not candidates:
             continue
         candidates.sort(key=lambda item: item[1], reverse=True)
-        spread = _pick_spread(candidates)
+        size = _clump_size([item[1] for item in candidates])
+        spread = candidates[:size] if size is not None else _pick_spread(candidates)
         selected = _with_neighbors(by_index, spread, candidates[0][0])
-        best[document_id] = (candidates[0][1], selected)
+        best[document_id] = (candidates[0][1], selected, _score_bars(candidates, selected))
     return best
 
 
@@ -570,7 +657,7 @@ def _grouped_from_remote(db: Session, library_id: int, hits: list[tuple[int, int
 
 
 def score_chunks(db: Session, library_id: int, question: str, doc_ids: set[int] | None) -> DocHits:
-    """每份资料按向量挑出分散的几块，并带上最高分左右邻居。"""
+    """每份资料按向量挑段。有断崖就留下上面那一团，没有就留最高几段，并带上最高分左右邻居。"""
 
     if not question.strip():
         return {}
@@ -631,7 +718,9 @@ def hybrid_rank(
     merged: list[tuple[KbDocument, float, list[ChunkPick]]] = []
     for row in rows:
         kw = kw_scores.get(row.id, 0.0) if kw_scores is not None else score_document(question, row)
-        vec, pieces = chunk_best.get(row.id, (0.0, []))
+        packed = chunk_best.get(row.id, (0.0, []))
+        vec = packed[0]
+        pieces = packed[1] if len(packed) > 1 else []
         score = max(kw, vec)
         if score <= 0:
             continue
@@ -664,7 +753,9 @@ def supplement_hits(
         if not any(term in blob for term in missing):
             continue
         kw = score_document(question, row)
-        vec, pieces = chunk_best.get(row.id, (0.0, []))
+        packed = chunk_best.get(row.id, (0.0, []))
+        vec = packed[0]
+        pieces = packed[1] if len(packed) > 1 else []
         extra.append((row, max(kw, vec, 0.2), pieces))
     extra.sort(key=lambda item: item[1], reverse=True)
     merged = list(ranked)

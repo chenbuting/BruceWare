@@ -1841,12 +1841,23 @@ def _merge_ranked(base: list, extra: list) -> list | None:
     return [by_id[item_id] for item_id in order]
 
 
+def _bars_of(chunk_best: dict) -> dict[int, list]:
+    """取出每份资料的分数条。没有就算空。"""
+
+    bars: dict[int, list] = {}
+    for doc_id, packed in chunk_best.items():
+        if len(packed) >= 3 and packed[2]:
+            bars[int(doc_id)] = list(packed[2])
+    return bars
+
+
 def _link_follow(question: str, search_q: str, rows: list, ranked_full: list, library_id: int, db, hops: int):
     """开了关联补查才走。够回答、没有新原词、或结果没变就停。跳数只是上限。"""
 
     merged = list(ranked_full)
     linked: set[int] = set()
     used_vector = False
+    bars: dict[int, list] = {}
     seen = {_compact_query(search_q), _compact_query(question)}
     for _step in range(max(0, hops)):
         query = _link_next_query(question, _link_evidence(merged))
@@ -1856,6 +1867,7 @@ def _link_follow(question: str, search_q: str, rows: list, ranked_full: list, li
         seen.add(key)
         doc_ids = {row.id for row in rows}
         chunk_best = score_chunks(db, library_id, query, doc_ids)
+        bars.update(_bars_of(chunk_best))
         used_vector = used_vector or bool(chunk_best)
         kw_scores = keyword_scores(db, library_id, query, rows)
         found = pack_ask_snippets(
@@ -1876,7 +1888,7 @@ def _link_follow(question: str, search_q: str, rows: list, ranked_full: list, li
         for row, _score, snippet in merged:
             if before.get(row.id) != snippet:
                 linked.add(row.id)
-    return merged, used_vector, linked
+    return merged, used_vector, linked, bars
 
 
 def _prepare_ask(library_id: int, body: AskIn, db):
@@ -1930,12 +1942,16 @@ def _prepare_ask(library_id: int, body: AskIn, db):
     )
     used_vector = bool(chunk_best)
     linked: set[int] = set()
+    score_bars = _bars_of(chunk_best)
     link_on = policy["link_enabled"] if body.link_enabled is None else bool(body.link_enabled)
     if link_on and ranked_full and llm_public().get("has_key"):
-        ranked_full, more_vector, linked = _link_follow(
+        ranked_full, more_vector, linked, more_bars = _link_follow(
             question, search_q, rows, ranked_full, library_id, db, int(policy["link_hops"])
         )
         used_vector = used_vector or more_vector
+        for doc_id, rows in more_bars.items():
+            if doc_id not in score_bars:
+                score_bars[doc_id] = rows
     ranked = [(row, score) for row, score, _snippet in ranked_full]
     citations = []
     blocks = []
@@ -1951,6 +1967,7 @@ def _prepare_ask(library_id: int, body: AskIn, db):
                 "title": row.title or row.file_name,
                 "score": round(score, 3),
                 "images": [],
+                "score_bars": score_bars.get(row.id, []),
             }
         )
         title = neutralize(row.title or row.file_name)
