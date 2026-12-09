@@ -143,8 +143,11 @@ def set_mind_hops(row: KbLibrary, hops: int) -> None:
     set_mind_limits(row, hops=hops)
 
 
-def document_source(db: Session, row: KbDocument, multimodal: bool) -> str:
-    """深度目录要读的字。不写回左边的正文和切片。"""
+def document_source(db: Session, row: KbDocument, multimodal: bool, full: bool = False) -> str:
+    """深度目录要读的字。不写回左边的正文和切片。
+
+    full 为真时不截断，给外部写入核对后面的原句。页面上的整理仍只用截断后的正文。
+    """
 
     parts: list[str] = []
     body = (row.clean_text or row.search_text or "").strip()
@@ -163,7 +166,10 @@ def document_source(db: Session, row: KbDocument, multimodal: bool) -> str:
         parts.append(f"[{label}]\n{ocr}")
     if multimodal and (row.sheet_json or "").strip():
         parts.append(str(row.sheet_json)[:4000])
-    return "\n\n".join(parts)[:_TEXT_CAP]
+    text = "\n\n".join(parts)
+    if full:
+        return text
+    return text[:_TEXT_CAP]
 
 
 def _passages(text: str) -> list[str]:
@@ -521,7 +527,7 @@ def save_tool_graph(db: Session, document_id: int, payload: dict[str, Any]) -> d
     library = db.get(KbLibrary, row.library_id)
     if library is None:
         return {"ok": False, "error": "没有这个库"}
-    source = document_source(db, row, mind_multimodal_enabled(library))
+    source = document_source(db, row, mind_multimodal_enabled(library), full=True)
     data = payload if isinstance(payload, dict) else {}
     groups = _groups_for(db, row.library_id)
     kept = 0
