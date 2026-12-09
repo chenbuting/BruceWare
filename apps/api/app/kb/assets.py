@@ -674,6 +674,8 @@ def assets_for_ask(
 
 
 _FIG_NO = re.compile(r"图\s*(\d+)")
+# 回答里的「图5至图9」「图5到图9」。两边都要有图号，避免把普通数字连进去。
+_FIG_SPAN = re.compile(r"图\s*(\d+)\s*[至到]\s*图\s*(\d+)")
 
 
 def _figure_nos(text: str) -> set[str]:
@@ -682,16 +684,39 @@ def _figure_nos(text: str) -> set[str]:
     return set(_FIG_NO.findall(text or ""))
 
 
-def pick_assets_cited_in_answer(items: list[KbAsset], answer: str, limit: int = 8) -> list[KbAsset]:
-    """只留清单出处里写到的图号。"""
+def _cited_figure_order(answer: str) -> dict[str, tuple[int, int]]:
+    """回答里点到的图号，以及它们的先后。
 
-    cited = _figure_nos(answer)
-    if not cited or not items:
+    「图5至图9」会把中间的号也算上，排在起点后面、按数字从小到大。
+    起点不小于终点时不展开，只保留写出来的那两个号。
+    """
+
+    order: dict[str, tuple[int, int]] = {}
+    for index, num in enumerate(_FIG_NO.findall(answer or "")):
+        order.setdefault(num, (index, int(num)))
+    for match in _FIG_SPAN.finditer(answer or ""):
+        start, end = int(match.group(1)), int(match.group(2))
+        if start >= end:
+            continue
+        place = order.get(str(start), (match.start(), start))[0]
+        for number in range(start, end + 1):
+            order[str(number)] = (place, number)
+    return order
+
+
+def pick_assets_cited_in_answer(items: list[KbAsset], answer: str, limit: int = 8) -> list[KbAsset]:
+    """只留回答里写到的图。写了「至」或「到」时，中间已经有的图号也算。"""
+
+    order = _cited_figure_order(answer)
+    if not order or not items:
         return []
-    order = {num: index for index, num in enumerate(_FIG_NO.findall(answer))}
+    cited = set(order)
     picked: list[KbAsset] = []
     seen: set[int] = set()
-    ranked = sorted(items, key=lambda item: min((order.get(num, 99) for num in _figure_nos(item.alt_text or "")), default=99))
+    ranked = sorted(
+        items,
+        key=lambda item: min((order.get(num, (99, 99)) for num in _figure_nos(item.alt_text or "")), default=(99, 99)),
+    )
     for item in ranked:
         if item.id in seen:
             continue

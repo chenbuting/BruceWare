@@ -269,6 +269,11 @@ function relatedAskImages(result: KbAskResult) {
   return result.citations.flatMap((hit) => (hit.images || []).map((img) => ({ ...img, docId: hit.id })));
 }
 
+/** 出处里的分数，按百分制保留一位小数。 */
+function sourceScoreText(score: number) {
+  return (Math.round(score * 1000) / 10).toFixed(1);
+}
+
 /** 一问一答，聊天气泡：问题靠右，回答靠左。 */
 function MaterialFiles({
   turn,
@@ -2063,15 +2068,16 @@ export function KbPage() {
                       </button>
                     </div>
                     {holdSources && hit.preview ? <p className="mt-2 text-[12px] leading-5 text-[var(--muted)]">{hit.preview}</p> : null}
-                    {!holdSources && hit.images?.length ? (
-                      <div className="mt-2 flex flex-wrap gap-2">
-                        {hit.images.slice(0, 3).map((img) => (
-                          <button key={img.id} type="button" title={img.alt || "打开卷宗"} onClick={() => onOpenCitation(hit.id)}>
+                    {hit.images?.length ? (
+                      <div className="mt-2 grid grid-cols-3 gap-2">
+                        {hit.images.map((img) => (
+                          <button key={img.id} type="button" title={img.alt || "打开卷宗"} className="min-w-0 text-left" onClick={() => onOpenCitation(hit.id)}>
                             <img
                               src={img.url || kbAssetFileUrl(img.id)}
                               alt={img.alt}
-                              className="max-h-20 w-auto border border-[var(--line)] object-contain"
+                              className="h-24 w-full border border-[var(--line)] bg-[var(--bg)] object-contain"
                             />
+                            <span className="mt-0.5 block truncate text-[10px] text-[var(--muted)]">{img.alt || "图"}</span>
                           </button>
                         ))}
                       </div>
@@ -2079,10 +2085,21 @@ export function KbPage() {
                     <p className="mt-1.5 text-[10.5px] text-[var(--muted)]">相关度 {Math.round((hit.score || 0) * 100)}%</p>
                     {hit.score_bars?.length ? (
                       <div className="mt-2">
-                        <p className="mb-1 text-[10px] text-[var(--muted)]">各段分数，深色是这次留下的</p>
-                        {hit.score_bars.map((bar) => {
-                          const top = Math.max(...hit.score_bars!.map((item) => item.score), 0.001);
+                        <p className="mb-1 text-[10px] text-[var(--muted)]">
+                          留下 {hit.score_bars.filter((bar) => bar.kept).length} / {hit.score_bars.length} 段。深色是留下的，落差是比下一段高多少。
+                        </p>
+                        <div className="mb-1 flex items-center gap-1.5 text-[10px] text-[var(--muted)]">
+                          <span className="w-16 shrink-0">图号</span>
+                          <span className="min-w-0 flex-1">相对最高分</span>
+                          <span className="w-8 shrink-0 text-right">分数</span>
+                          <span className="w-8 shrink-0 text-right">落差</span>
+                        </div>
+                        {hit.score_bars.map((bar, barIndex) => {
+                          const bars = hit.score_bars || [];
+                          const top = Math.max(...bars.map((item) => item.score), 0.001);
                           const width = Math.max(4, Math.round((bar.score / top) * 100));
+                          const next = bars[barIndex + 1];
+                          const gap = next ? sourceScoreText(bar.score - next.score) : "—";
                           const label = bar.figures.length ? `图${bar.figures.join("、")}` : "文字";
                           return (
                             <div key={bar.index} className="mt-1 flex items-center gap-1.5 text-[10px]" title={bar.kept ? "这次留下" : "这次没留"}>
@@ -2090,7 +2107,8 @@ export function KbPage() {
                               <span className="h-1.5 min-w-0 flex-1 bg-[var(--bg)]">
                                 <span className="block h-full" style={{ width: `${width}%`, background: bar.kept ? "var(--ok)" : "var(--line)" }} />
                               </span>
-                              <span className="w-7 shrink-0 text-right text-[var(--muted)]">{Math.round(bar.score * 100)}</span>
+                              <span className="w-8 shrink-0 text-right text-[var(--muted)]">{sourceScoreText(bar.score)}</span>
+                              <span className="w-8 shrink-0 text-right text-[var(--muted)]">{gap}</span>
                             </div>
                           );
                         })}
