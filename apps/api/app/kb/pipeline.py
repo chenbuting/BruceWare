@@ -68,11 +68,19 @@ def normalize_flow(raw: dict | None) -> dict:
         overlap = 60
     if overlap < 0 or overlap >= size:
         overlap = 60 if 60 < size else 0
-    try:
-        max_chunks = int(data.get("max_chunks"))
-    except (TypeError, ValueError):
-        max_chunks = 40
-    max_chunks = min(200, max(5, max_chunks))
+    # 0 表示不限制段数。填了正数才卡住，并收在 5 到 200 之间。
+    raw_max = data.get("max_chunks")
+    if raw_max is None or raw_max == "":
+        max_chunks = 0
+    else:
+        try:
+            max_chunks = int(raw_max)
+        except (TypeError, ValueError):
+            max_chunks = 0
+        if max_chunks > 0:
+            max_chunks = min(200, max(5, max_chunks))
+        else:
+            max_chunks = 0
     return {
         "parse": parse,
         "parse_hint": str(data.get("parse_hint") or "")[:200],

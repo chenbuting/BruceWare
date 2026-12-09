@@ -5,7 +5,7 @@ from __future__ import annotations
 from sqlalchemy.orm import Session
 
 from app.kb.assets import list_doc_assets, ocr_for_search, ready_draft_rel, rebuild_search_text
-from app.kb.chunk import split_chunks, split_paragraphs, split_whole
+from app.kb.chunk import split_document_chunks, split_paragraphs, split_whole
 from app.kb.clean import CleanScriptError, _run_script, clean_document
 from app.kb.extract import ParseChoiceError, extract_search_text, extract_sheet_grid, is_sheet_name
 from app.kb.models import KbDocument
@@ -299,14 +299,16 @@ def _notes(db: Session, row: KbDocument) -> list[str]:
 
 def _cut(text: str, flow: dict, limit: int) -> list[str]:
     kind = flow["chunk"]
+    # 按段落、整篇不看段数上限。按字数时，0 表示切完，正数才停。
     if kind == "paragraph":
-        return split_paragraphs(text, flow["max_chunks"])
+        return split_paragraphs(text, 0)
     if kind == "whole":
         return split_whole(text, limit)
-    return split_chunks(
+    cap = int(flow.get("max_chunks") or 0)
+    return split_document_chunks(
         text,
         size=flow["chunk_size"],
         overlap=flow["chunk_overlap"],
-        limit=flow["max_chunks"],
+        limit=cap,
         collapse=False,
     )

@@ -90,6 +90,7 @@ export function FlowModulePanel({
   chunkSize,
   chunkOverlap,
   maxChunks,
+  noChunkLimit,
   ruleHow,
   ruleAction,
   ruleFind,
@@ -99,6 +100,7 @@ export function FlowModulePanel({
   onChunkSize,
   onChunkOverlap,
   onMaxChunks,
+  onNoChunkLimit,
   onRuleHow,
   onRuleAction,
   onRuleFind,
@@ -122,6 +124,7 @@ export function FlowModulePanel({
   chunkSize: string;
   chunkOverlap: string;
   maxChunks: string;
+  noChunkLimit: boolean;
   ruleHow: KbCleanRule["how"];
   ruleAction: KbCleanRule["action"];
   ruleFind: string;
@@ -131,6 +134,7 @@ export function FlowModulePanel({
   onChunkSize: (value: string) => void;
   onChunkOverlap: (value: string) => void;
   onMaxChunks: (value: string) => void;
+  onNoChunkLimit: (value: boolean) => void;
   onRuleHow: (value: KbCleanRule["how"]) => void;
   onRuleAction: (value: KbCleanRule["action"]) => void;
   onRuleFind: (value: string) => void;
@@ -237,7 +241,7 @@ export function FlowModulePanel({
       ) : null}
       {pane === "chunk" ? (
         <>
-          <p className="mb-2 text-[12px] leading-5 text-[var(--muted)]">只按现在的正文重新切片。不算向量。</p>
+          <p className="mb-2 text-[12px] leading-5 text-[var(--muted)]">只按现在的正文重新切片。不算向量。勾选不限制后，正文切完为止。</p>
           <div className="flex flex-wrap items-center gap-2">
             <select className={inputClass} value={flow.chunk} onChange={(e) => onFlow({ ...flow, chunk: e.target.value as KbDocFlow["chunk"] })}>
               <option value="chars">按字数</option>
@@ -256,7 +260,17 @@ export function FlowModulePanel({
                 </label>
                 <label>
                   最多段
-                  <input className={`${inputClass} ml-1 w-16`} inputMode="numeric" value={maxChunks} onChange={(e) => onMaxChunks(e.target.value)} />
+                  <input
+                    className={`${inputClass} ml-1 w-16 disabled:opacity-50`}
+                    inputMode="numeric"
+                    value={maxChunks}
+                    disabled={noChunkLimit}
+                    onChange={(e) => onMaxChunks(e.target.value)}
+                  />
+                </label>
+                <label className="inline-flex items-center gap-1">
+                  <input type="checkbox" checked={noChunkLimit} onChange={(e) => onNoChunkLimit(e.target.checked)} />
+                  不限制
                 </label>
               </>
             ) : null}

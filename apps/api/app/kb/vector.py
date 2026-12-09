@@ -18,7 +18,7 @@ from app.kb.milvus_store import (
     take_milvus_note,
     upsert_vectors,
 )
-from app.kb.chunk import split_chunks
+from app.kb.chunk import split_chunks, split_document_chunks
 from app.kb import vector_cache
 from app.kb.models import KbChunk, KbDocument, KbLibrary
 from app.kb.pipeline import stored_flow
@@ -33,6 +33,21 @@ _ASK_CHUNK_LIMIT = 10
 # 一份资料：最高分，以及候选块 (块序号, 分数, 正文)
 type ChunkPick = tuple[int, float, str]
 type DocHits = dict[int, tuple[float, list[ChunkPick]]]
+
+
+def _index_parts(row: KbDocument, body: str, size: int, overlap: int, limit: int) -> list[str]:
+    """标题加上正文。表格按表格切，其它文字按字数切。正文切完为止。"""
+
+    parts = split_document_chunks(body, size=size, overlap=overlap, limit=0, collapse=False)
+    if not parts:
+        parts = split_chunks(body, size=size, overlap=overlap, limit=0)
+    head = " ".join(part for part in [(row.title or "").strip(), (row.tags or "").strip()] if part)
+    if head and parts:
+        if parts[0].startswith("【表格】"):
+            parts[0] = f"{head}\n{parts[0]}"
+        else:
+            parts[0] = f"{head} {parts[0]}"
+    return parts
 
 
 def _parse_vec(raw: str) -> list[float]:
@@ -171,7 +186,7 @@ def ensure_chunks(db: Session, row: KbDocument) -> list[KbChunk]:
         return existing
     body = (row.search_text or "").strip()
     size, overlap, limit, _vector_on = _library_flow(db, row.library_id)
-    parts = split_chunks(f"{row.title or ''} {row.tags or ''} {body}", size=size, overlap=overlap, limit=limit)
+    parts = _index_parts(row, body, size, overlap, limit)
     if not parts:
         return []
     for index, text in enumerate(parts):
@@ -290,7 +305,7 @@ def index_document(db: Session, row: KbDocument, force: bool = False) -> str:
     body = (row.search_text or "").strip()
     if not body:
         return "failed"
-    parts = split_chunks(f"{row.title or ''} {row.tags or ''} {body}", size=size, overlap=overlap, limit=limit)
+    parts = _index_parts(row, body, size, overlap, limit)
     if not parts:
         return "failed"
     try:
@@ -408,7 +423,7 @@ def _tile_without_vectors(db: Session, row: KbDocument, size: int, overlap: int,
     body = (row.search_text or "").strip()
     if not body:
         return "failed"
-    parts = split_chunks(f"{row.title or ''} {row.tags or ''} {body}", size=size, overlap=overlap, limit=limit)
+    parts = _index_parts(row, body, size, overlap, limit)
     if not parts:
         return "failed"
     clear_chunks(db, row.id)
@@ -439,7 +454,7 @@ def retile_chunks(db: Session, row: KbDocument) -> str:
     if not body:
         return "failed:还没有清洗后的正文"
     size, overlap, limit, _vector_on = _library_flow(db, row.library_id)
-    parts = split_chunks(f"{row.title or ''} {row.tags or ''} {body}", size=size, overlap=overlap, limit=limit)
+    parts = _index_parts(row, body, size, overlap, limit)
     if not parts:
         return "failed:切不出段"
     clear_chunks(db, row.id)

@@ -11,9 +11,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.ai import chat_complete, llm_public
-from app.kb.models import KbAsset, KbDocument, KbLibrary
+from app.kb.models import KbAsset, KbDocument
 from app.kb.pipeline import search_text_for_index
-from app.kb.policy import parse_policy
 from app.kb.retrieval_index import sync_document_fts
 from app.kb.search import alias_needles
 from app.kb.store import abs_path, kind_of, remove_file, write_bytes
@@ -162,27 +161,33 @@ def _usable_image(data: bytes) -> bytes | None:
 
 
 def _from_pdf(data: bytes) -> list[tuple[int, bytes]]:
+    """一页画成一张整页图。不把页里的章、标志和碎图拆开。"""
+
     try:
-        from pypdf import PdfReader
+        import pypdfium2 as pdfium
     except ImportError:
         return []
     found: list[tuple[int, bytes]] = []
     try:
-        reader = PdfReader(io.BytesIO(data))
+        doc = pdfium.PdfDocument(data)
     except Exception:
         return []
-    for page_no, page in enumerate(reader.pages, start=1):
-        try:
-            images = page.images
-        except Exception:
-            continue
-        for item in images:
-            raw = getattr(item, "data", None)
-            if not raw:
+    try:
+        for index in range(len(doc)):
+            page = doc[index]
+            try:
+                image = page.render(scale=2).to_pil().convert("RGB")
+                buf = io.BytesIO()
+                image.save(buf, format="JPEG", quality=82)
+                blob = buf.getvalue()
+                if len(blob) > 80:
+                    found.append((index + 1, blob))
+            except Exception:
                 continue
-            usable = _usable_image(raw)
-            if usable:
-                found.append((page_no, usable))
+            finally:
+                page.close()
+    finally:
+        doc.close()
     return found
 
 
@@ -854,8 +859,6 @@ def rebuild_search_text(db: Session, row: KbDocument) -> None:
         base = " ".join(legacy.split())
     if not base and not assets:
         return
-    lib = db.get(KbLibrary, row.library_id)
-    policy = parse_policy(lib) if lib is not None else None
     parts = [base] if base else []
     for item in assets:
         if item.alt_text:
@@ -863,6 +866,6 @@ def rebuild_search_text(db: Session, row: KbDocument) -> None:
         extra = ocr_for_search(item.ocr_text or "")
         if extra:
             parts.append(extra)
-    limit = 20000 if policy is None else int(policy["text_limit"])
-    row.search_text = " ".join(part for part in parts if part).strip()[:limit]
+    # 正文和图上的字都留下，不再按 2 万字截断
+    row.search_text = " ".join(part for part in parts if part).strip()
     sync_document_fts(db, row)

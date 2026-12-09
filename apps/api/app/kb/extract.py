@@ -72,6 +72,9 @@ def extract_search_text(
     else:
         limit = text_limit or _MAX_CHARS
     if collapse:
+        # 表格按行留着，普通段落仍然收成一行
+        if suffix == ".docx" or suffix in _SHEET_SUFFIXES:
+            return _collapse_keep_rows(text, limit)
         return clean_text(text, limit)
     return text[:limit]
 
@@ -140,10 +143,76 @@ def _from_xls(data: bytes, sheet_rows: int = _SHEET_ROWS, sheet_sheets: int = _S
 
 
 def _from_docx(data: bytes) -> str:
+    """按文档顺序抽。表格单独成块，段落仍是段落。"""
+
     from docx import Document
+    from docx.oxml.ns import qn
+    from docx.table import Table
+    from docx.text.paragraph import Paragraph
 
     doc = Document(io.BytesIO(data))
-    return "\n".join(p.text for p in doc.paragraphs if p.text.strip())
+    blocks: list[str] = []
+    for child in doc.element.body.iterchildren():
+        if child.tag == qn("w:p"):
+            text = " ".join(Paragraph(child, doc).text.split())
+            if text:
+                blocks.append(text)
+        elif child.tag == qn("w:tbl"):
+            table_text = _table_block(Table(child, doc))
+            if table_text:
+                blocks.append(table_text)
+    return "\n\n".join(blocks)
+
+
+def _table_block(table) -> str:
+    """一张 Word 表写成多行，一行是表格的一行。"""
+
+    lines: list[str] = []
+    for row in table.rows:
+        cells: list[str] = []
+        previous = None
+        for cell in row.cells:
+            text = " ".join(cell.text.split())
+            # 合并的格子会被重复读到，连着一样的只留一次
+            if not text or text == previous:
+                previous = text or previous
+                continue
+            previous = text
+            cells.append(text)
+        line = _join_cells(cells)
+        if line:
+            lines.append(line)
+    if not lines:
+        return ""
+    return "【表格】\n" + "\n".join(lines)
+
+
+def _collapse_keep_rows(text: str, limit: int) -> str:
+    """普通段落收成一行。表格行不要并进句子里。"""
+
+    blocks = [item.strip() for item in re.split(r"\n\s*\n", text or "") if item.strip()]
+    kept: list[str] = []
+    for block in blocks:
+        lines = [line.strip() for line in block.splitlines() if line.strip()]
+        if not lines:
+            continue
+        if lines[0] == "【表格】" or _looks_like_table(lines):
+            kept.append("\n".join(lines))
+        else:
+            flat = " ".join(" ".join(lines).split())
+            if flat:
+                kept.append(flat)
+    body = "\n\n".join(kept)
+    return body[:limit] if limit else body
+
+
+def _looks_like_table(lines: list[str]) -> bool:
+    """多行并且多数行有格子分隔，就当成表。"""
+
+    if len(lines) < 2:
+        return False
+    hits = sum(1 for line in lines if " | " in line)
+    return hits >= 2 and hits * 2 >= len(lines)
 
 
 _SHEET_COLS = 30

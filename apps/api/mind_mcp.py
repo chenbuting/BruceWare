@@ -1,4 +1,8 @@
-"""深度目录的外部入口。外面的工具自己用模型抽关系和回答，这里只读写图谱，不调用本项目设置里的模型。"""
+"""知识库的外部入口。
+
+外面的工具自己用模型读文件、补图里的字、抽关系和回答。
+这里负责收文件和读写深度目录，不调用本项目设置里的模型。
+"""
 
 from __future__ import annotations
 
@@ -14,6 +18,7 @@ if str(_API_ROOT) not in sys.path:
 from sqlalchemy import select
 
 from app.db.session import new_session
+from app.kb.intake import ensure_folder, ensure_library, import_local_file, list_library_folders, set_image_text
 from app.kb.mind import document_source, graph_context_for_tool, mind_multimodal_enabled, save_tool_graph
 from app.kb.models import KbDocument, KbLibrary
 
@@ -25,6 +30,38 @@ def _libraries() -> list[dict[str, Any]]:
     try:
         rows = db.scalars(select(KbLibrary).order_by(KbLibrary.id.asc())).all()
         return [{"id": row.id, "name": row.name} for row in rows]
+    finally:
+        db.close()
+
+
+def _create_library(name: str) -> dict[str, Any]:
+    """按名字准备一个库。已有同名库就用原来的。"""
+
+    db = new_session()
+    try:
+        row, created = ensure_library(db, name)
+        return {"ok": True, "library_id": row.id, "name": row.name, "created": created}
+    finally:
+        db.close()
+
+
+def _folders(library_id: int) -> dict[str, Any]:
+    db = new_session()
+    try:
+        if db.get(KbLibrary, library_id) is None:
+            return {"ok": False, "error": "没有这个库"}
+        return {"ok": True, "library_id": library_id, "folders": list_library_folders(db, library_id)}
+    finally:
+        db.close()
+
+
+def _create_folder(library_id: int, name: str, parent_id: int | None) -> dict[str, Any]:
+    db = new_session()
+    try:
+        row = ensure_folder(db, library_id, name, parent_id)
+        return {"ok": True, "folder_id": row.id, "parent_id": row.parent_id, "name": row.name}
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
     finally:
         db.close()
 
@@ -89,8 +126,65 @@ def _context(library_id: int, question: str) -> dict[str, Any]:
 TOOLS = [
     {
         "name": "list_libraries",
-        "description": "列出本机知识库。只用于深度目录，不查左边的提问。",
+        "description": "列出本机知识库。",
         "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "create_library",
+        "description": "按名字新建一个知识库。同名的库已有就直接用，不重复建。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"name": {"type": "string"}},
+            "required": ["name"],
+        },
+    },
+    {
+        "name": "list_folders",
+        "description": "列出一个库里的文件夹。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"library_id": {"type": "integer"}},
+            "required": ["library_id"],
+        },
+    },
+    {
+        "name": "create_folder",
+        "description": "在库里建文件夹。可以套在别的文件夹下面。同一层同名的不重复建。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "library_id": {"type": "integer"},
+                "name": {"type": "string"},
+                "parent_id": {"type": "integer"},
+            },
+            "required": ["library_id", "name"],
+        },
+    },
+    {
+        "name": "import_file",
+        "description": "把本机的一份文件收进库。一次一份，做完就进库。正文按现有导入清洗。图里的字把你读到的内容放进 image_text，这里不调用本项目的模型。相同文件会跳过。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "library_id": {"type": "integer"},
+                "path": {"type": "string"},
+                "folder_id": {"type": "integer"},
+                "image_text": {"type": "string"},
+            },
+            "required": ["library_id", "path"],
+        },
+    },
+    {
+        "name": "set_image_text",
+        "description": "给已经进库的一份资料补上图里的字。字由当前工具自己读，这里只保存，不调用本项目的模型。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "document_id": {"type": "integer"},
+                "image_text": {"type": "string"},
+            },
+            "required": ["document_id", "image_text"],
+        },
     },
     {
         "name": "list_documents",
@@ -143,6 +237,25 @@ TOOLS = [
 def _call_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
     if name == "list_libraries":
         return {"ok": True, "libraries": _libraries()}
+    if name == "create_library":
+        return _create_library(str(arguments.get("name") or ""))
+    if name == "list_folders":
+        return _folders(int(arguments.get("library_id") or 0))
+    if name == "create_folder":
+        parent = arguments.get("parent_id")
+        parent_id = int(parent) if parent else None
+        return _create_folder(int(arguments.get("library_id") or 0), str(arguments.get("name") or ""), parent_id)
+    if name == "import_file":
+        folder = arguments.get("folder_id")
+        folder_id = int(folder) if folder else None
+        return import_local_file(
+            int(arguments.get("library_id") or 0),
+            str(arguments.get("path") or ""),
+            folder_id,
+            str(arguments.get("image_text") or ""),
+        )
+    if name == "set_image_text":
+        return set_image_text(int(arguments.get("document_id") or 0), str(arguments.get("image_text") or ""))
     if name == "list_documents":
         return _documents(int(arguments.get("library_id") or 0))
     if name == "read_document":

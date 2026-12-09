@@ -1,4 +1,4 @@
-import { File, FileText, Folder, Image as ImageIcon } from "lucide-react";
+import { ChevronDown, ChevronRight, File, FileText, Folder, Image as ImageIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { useLocation } from "react-router-dom";
 
@@ -654,6 +654,10 @@ export function KbPage() {
   const [settingsTab, setSettingsTab] = useState<"basic" | "answer" | "index" | "vision" | "wiki" | "audit" | "summary">("basic");
   const [railOpen, setRailOpen] = useState(false);
   const [railCollapsed, setRailCollapsed] = useState(false);
+  // 左侧栏：文件夹和对话分开看，不再挤在一长条里
+  const [railPane, setRailPane] = useState<"folders" | "chats">("folders");
+  // 文件夹树默认收起，只展开当前路径和手动点开的
+  const [openFolderIds, setOpenFolderIds] = useState<number[]>([]);
 
   const library = libraries.find((item) => item.id === libraryId) || null;
   libraryIdRef.current = libraryId;
@@ -778,6 +782,16 @@ export function KbPage() {
     }
     return chain;
   }, [folderId, folders]);
+
+  useEffect(() => {
+    // 换库时收起；进某个文件夹时自动展开它上面的路径
+    if (!crumbs.length) return;
+    setOpenFolderIds((prev) => Array.from(new Set([...prev, ...crumbs.map((item) => item.id)])));
+  }, [crumbs]);
+
+  useEffect(() => {
+    setOpenFolderIds([]);
+  }, [libraryId]);
 
   async function recognizeAll(item: KbDocument) {
     if (visionBusyRef.current) {
@@ -1501,10 +1515,10 @@ export function KbPage() {
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         {railOpen ? <div className="fixed inset-0 z-30 bg-black/10 md:hidden" onClick={() => setRailOpen(false)} /> : null}
         <aside
-          className={`${railOpen ? "flex" : "hidden"} fixed inset-y-0 left-0 z-40 w-[272px] flex-col border-r border-[var(--line)] bg-[var(--bg)] md:static md:z-auto md:w-[248px] md:shrink-0 ${railCollapsed ? "md:hidden" : "md:flex"}`}
+          className={`${railOpen ? "flex" : "hidden"} fixed inset-y-0 left-0 z-40 w-[288px] flex-col border-r border-[var(--line)] bg-[var(--bg)] md:static md:z-auto md:w-[268px] md:shrink-0 ${railCollapsed ? "md:hidden" : "md:flex"}`}
         >
           <div className="flex items-center justify-between border-b border-[var(--line)] px-3 py-2">
-            <span className="text-[12px] font-medium">范围与对话</span>
+            <span className="text-[12px] font-medium">左侧栏</span>
             <button type="button" className="text-[12px] text-[var(--muted)] md:hidden" onClick={() => setRailOpen(false)}>
               关闭
             </button>
@@ -1512,59 +1526,88 @@ export function KbPage() {
               收起
             </button>
           </div>
-          <div className="min-h-0 flex-1 overflow-auto px-3 py-3">
-            <section className="mb-5">
-              <div className="mb-2 flex items-center justify-between px-1 text-[11px] tracking-[0.08em] text-[var(--muted)]">
-                <span>范围</span>
-                <span>当前 {docs.length} 份</span>
-              </div>
-              <div className="mb-2 border border-[var(--line)] bg-[var(--paper)] px-2 py-1.5 text-[12px] text-[var(--muted)]">
-                当前：<strong className="font-medium text-[var(--text)]">{library?.name || "无"}</strong>
-                {crumbs.length ? ` / ${crumbs.map((item) => item.name).join(" / ")}` : ""}
-              </div>
-              <button
-                type="button"
-                className={`mb-0.5 block w-full rounded px-2 py-1.5 text-left text-[13px] ${folderId == null ? "bg-[var(--paper)] shadow-[inset_2px_0_0_var(--ok)]" : "hover:bg-[var(--hover)]"}`}
-                onClick={() => {
-                  onOpenFolder(null);
-                  setRailOpen(false);
-                }}
-              >
-                全部（库根）
-              </button>
-              <FolderTree
-                items={folders}
-                parentId={null}
-                currentId={folderId}
-                onOpen={(id) => {
-                  onOpenFolder(id);
-                  setRailOpen(false);
-                }}
-              />
-            </section>
-
-            <section className="mb-5">
-              <div className="mb-2 px-1 text-[11px] tracking-[0.08em] text-[var(--muted)]">标签</div>
-              <div className="flex gap-2">
-                <input
-                  className={`${inputClass} min-w-0 flex-1`}
-                  placeholder="例如：2025"
-                  value={tag}
-                  onChange={(e) => setTag(e.target.value)}
-                  onKeyDown={(e) => e.key === "Enter" && onSearch()}
-                />
-                <button type="button" className={`${btnClass} shrink-0`} disabled={busy || !library} onClick={onSearch}>
-                  筛选
-                </button>
-              </div>
-            </section>
-
-            <section>
-              <div className="mb-2 flex items-center justify-between px-1 text-[11px] tracking-[0.08em] text-[var(--muted)]">
-                <span>对话</span>
+          <div className="flex shrink-0 gap-1 border-b border-[var(--line)] px-2 py-1.5">
+            <button
+              type="button"
+              className={`flex-1 rounded px-2 py-1.5 text-[12.5px] ${railPane === "folders" ? "bg-[var(--paper)] font-medium shadow-[inset_2px_0_0_var(--ok)]" : "text-[var(--muted)] hover:bg-[var(--hover)]"}`}
+              onClick={() => setRailPane("folders")}
+            >
+              文件夹
+            </button>
+            <button
+              type="button"
+              className={`flex-1 rounded px-2 py-1.5 text-[12.5px] ${railPane === "chats" ? "bg-[var(--paper)] font-medium shadow-[inset_2px_0_0_var(--ok)]" : "text-[var(--muted)] hover:bg-[var(--hover)]"}`}
+              onClick={() => setRailPane("chats")}
+            >
+              对话
+            </button>
+          </div>
+          {railPane === "folders" ? (
+            <>
+              <div className="min-h-0 flex-1 overflow-auto px-3 py-3">
+                <div className="mb-2 flex items-center justify-between px-1 text-[11px] tracking-[0.08em] text-[var(--muted)]">
+                  <span>范围</span>
+                  <span>当前 {docs.length} 份</span>
+                </div>
+                <div className="mb-3 border border-[var(--line)] bg-[var(--paper)] px-2 py-1.5 text-[12px] leading-5 text-[var(--muted)]">
+                  当前：<strong className="font-medium text-[var(--text)]">{library?.name || "无"}</strong>
+                  {crumbs.length ? ` / ${crumbs.map((item) => item.name).join(" / ")}` : ""}
+                </div>
                 <button
                   type="button"
-                  className="text-[11px] text-[var(--muted)] hover:text-[var(--text)]"
+                  className={`mb-1 block w-full rounded px-2 py-1.5 text-left text-[13px] ${folderId == null ? "bg-[var(--paper)] shadow-[inset_2px_0_0_var(--ok)]" : "hover:bg-[var(--hover)]"}`}
+                  onClick={() => {
+                    onOpenFolder(null);
+                    setRailOpen(false);
+                  }}
+                >
+                  全部（库根）
+                </button>
+                <FolderTree
+                  items={folders}
+                  parentId={null}
+                  currentId={folderId}
+                  openIds={openFolderIds}
+                  onToggle={(id) => {
+                    setOpenFolderIds((prev) => (prev.includes(id) ? prev.filter((one) => one !== id) : [...prev, id]));
+                  }}
+                  onOpen={(id) => {
+                    onOpenFolder(id);
+                    setRailOpen(false);
+                  }}
+                />
+              </div>
+              <div className="shrink-0 space-y-2 border-t border-[var(--line)] px-3 py-2.5">
+                <div>
+                  <div className="mb-1.5 px-0.5 text-[11px] tracking-[0.08em] text-[var(--muted)]">标签筛选</div>
+                  <div className="flex gap-2">
+                    <input
+                      className={`${inputClass} min-w-0 flex-1`}
+                      placeholder="例如：2025"
+                      value={tag}
+                      onChange={(e) => setTag(e.target.value)}
+                      onKeyDown={(e) => e.key === "Enter" && onSearch()}
+                    />
+                    <button type="button" className={`${btnClass} shrink-0`} disabled={busy || !library} onClick={onSearch}>
+                      筛选
+                    </button>
+                  </div>
+                </div>
+                <div className="flex gap-2">
+                  <input className={`${inputClass} min-w-0 flex-1`} placeholder="新文件夹" value={folderName} onChange={(e) => setFolderName(e.target.value)} />
+                  <button type="button" className={`${btnClass} shrink-0`} disabled={busy || !library} onClick={onCreateFolder}>
+                    新建
+                  </button>
+                </div>
+              </div>
+            </>
+          ) : (
+            <div className="flex min-h-0 flex-1 flex-col">
+              <div className="flex shrink-0 items-center justify-between border-b border-[var(--line)] px-3 py-2">
+                <span className="text-[11px] tracking-[0.08em] text-[var(--muted)]">最近对话</span>
+                <button
+                  type="button"
+                  className="text-[12px] text-[var(--muted)] hover:text-[var(--text)]"
                   onClick={() => {
                     onNewAsk();
                     setPageTab("ask");
@@ -1574,63 +1617,59 @@ export function KbPage() {
                   新对话
                 </button>
               </div>
-              {Object.values(drafts)
-                .filter((draft) => draft.sessionId == null && (draft.asking || draft.turns.length > 0))
-                .map((draft) => (
-                  <button
-                    key={draft.key}
-                    type="button"
-                    className={`mb-0.5 block w-full rounded px-2 py-1.5 text-left ${currentKey === draft.key ? "bg-[var(--paper)] shadow-[inset_2px_0_0_var(--ok)]" : "hover:bg-[var(--hover)]"}`}
-                    onClick={() => {
-                      persistView();
-                      showDraft(draft.key);
-                      setPageTab("ask");
-                      setRailOpen(false);
-                    }}
-                  >
-                    <span className="block truncate text-[12.5px]">{(draft.turns[0]?.question || "新对话").slice(0, 24)}</span>
-                    <span className="block text-[11px] text-[var(--muted)]">{draft.asking ? "在找…" : "未保存到对话"}</span>
-                  </button>
-                ))}
-              {sessions.map((item) => (
-                <div key={item.id} className={`mb-0.5 flex items-center gap-1 rounded ${sessionId === item.id ? "bg-[var(--paper)] shadow-[inset_2px_0_0_var(--ok)]" : "hover:bg-[var(--hover)]"}`}>
-                  <button
-                    type="button"
-                    className="min-w-0 flex-1 px-2 py-1.5 text-left"
-                    onClick={() => {
-                      onOpenSession(item.id);
-                      setPageTab("ask");
-                      setRailOpen(false);
-                    }}
-                  >
-                    <span className="block truncate text-[12.5px]">{item.title || "新对话"}</span>
-                    <span className="block text-[11px] text-[var(--muted)]">{drafts[`s:${item.id}`]?.asking ? "在找…" : shortDate(item.updated_at)}</span>
-                  </button>
-                  <RowMenu
-                    items={[
-                      {
-                        label: "改名",
-                        onClick: () => {
-                          setRenameSession(item);
-                          setRenameSessionTo(item.title);
+              <div className="min-h-0 flex-1 overflow-auto px-2 py-2">
+                {Object.values(drafts)
+                  .filter((draft) => draft.sessionId == null && (draft.asking || draft.turns.length > 0))
+                  .map((draft) => (
+                    <button
+                      key={draft.key}
+                      type="button"
+                      className={`mb-1 block w-full rounded px-2 py-2 text-left ${currentKey === draft.key ? "bg-[var(--paper)] shadow-[inset_2px_0_0_var(--ok)]" : "hover:bg-[var(--hover)]"}`}
+                      onClick={() => {
+                        persistView();
+                        showDraft(draft.key);
+                        setPageTab("ask");
+                        setRailOpen(false);
+                      }}
+                    >
+                      <span className="block truncate text-[12.5px]">{(draft.turns[0]?.question || "新对话").slice(0, 24)}</span>
+                      <span className="block text-[11px] text-[var(--muted)]">{draft.asking ? "在找…" : "未保存到对话"}</span>
+                    </button>
+                  ))}
+                {sessions.map((item) => (
+                  <div key={item.id} className={`mb-1 flex items-center gap-1 rounded ${sessionId === item.id ? "bg-[var(--paper)] shadow-[inset_2px_0_0_var(--ok)]" : "hover:bg-[var(--hover)]"}`}>
+                    <button
+                      type="button"
+                      className="min-w-0 flex-1 px-2 py-2 text-left"
+                      onClick={() => {
+                        onOpenSession(item.id);
+                        setPageTab("ask");
+                        setRailOpen(false);
+                      }}
+                    >
+                      <span className="block truncate text-[12.5px]">{item.title || "新对话"}</span>
+                      <span className="block text-[11px] text-[var(--muted)]">{drafts[`s:${item.id}`]?.asking ? "在找…" : shortDate(item.updated_at)}</span>
+                    </button>
+                    <RowMenu
+                      items={[
+                        {
+                          label: "改名",
+                          onClick: () => {
+                            setRenameSession(item);
+                            setRenameSessionTo(item.title);
+                          },
                         },
-                      },
-                      { label: "删除", danger: true, onClick: () => setAskDeleteSession(item) },
-                    ]}
-                  />
-                </div>
-              ))}
-              {!sessions.length && !Object.values(drafts).some((draft) => draft.sessionId == null && (draft.asking || draft.turns.length > 0)) ? (
-                <p className="px-2 py-2 text-[11.5px] text-[var(--muted)]">还没有留下的对话。</p>
-              ) : null}
-            </section>
-          </div>
-          <div className="flex gap-2 border-t border-[var(--line)] p-2">
-            <input className={`${inputClass} min-w-0 flex-1`} placeholder="新文件夹" value={folderName} onChange={(e) => setFolderName(e.target.value)} />
-            <button type="button" className={`${btnClass} shrink-0`} disabled={busy || !library} onClick={onCreateFolder}>
-              新建
-            </button>
-          </div>
+                        { label: "删除", danger: true, onClick: () => setAskDeleteSession(item) },
+                      ]}
+                    />
+                  </div>
+                ))}
+                {!sessions.length && !Object.values(drafts).some((draft) => draft.sessionId == null && (draft.asking || draft.turns.length > 0)) ? (
+                  <p className="px-2 py-3 text-[11.5px] leading-5 text-[var(--muted)]">还没有留下的对话。</p>
+                ) : null}
+              </div>
+            </div>
+          )}
         </aside>
 
         <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--paper)]">
@@ -1640,8 +1679,11 @@ export function KbPage() {
               onChange={(next) => {
                 setPageTab(next);
                 if (next === "files") {
+                  setRailPane("folders");
                   setReaderSources(false);
                   setReaderBack(false);
+                } else if (next === "ask") {
+                  setRailPane("chats");
                 }
               }}
             />
@@ -2783,30 +2825,64 @@ function FolderTree({
   items,
   parentId,
   currentId,
+  openIds,
+  onToggle,
   onOpen,
   depth = 0,
 }: {
   items: KbFolder[];
   parentId: number | null;
   currentId: number | null;
+  openIds: number[];
+  onToggle: (id: number) => void;
   onOpen: (id: number) => void;
   depth?: number;
 }) {
   return (
     <>
-      {childFolders(items, parentId).map((item) => (
-        <div key={item.id}>
-          <button
-            type="button"
-            className={`block w-full truncate rounded-md px-2 py-1.5 text-left text-[13px] ${currentId === item.id ? "bg-[var(--bg)]" : "hover:bg-[var(--hover)]"}`}
-            style={{ paddingLeft: 8 + depth * 12 }}
-            onClick={() => onOpen(item.id)}
-          >
-            {item.name}
-          </button>
-          <FolderTree items={items} parentId={item.id} currentId={currentId} onOpen={onOpen} depth={depth + 1} />
-        </div>
-      ))}
+      {childFolders(items, parentId).map((item) => {
+        const kids = childFolders(items, item.id);
+        const open = openIds.includes(item.id);
+        return (
+          <div key={item.id}>
+            <div
+              className={`flex items-center rounded-md ${currentId === item.id ? "bg-[var(--paper)] shadow-[inset_2px_0_0_var(--ok)]" : "hover:bg-[var(--hover)]"}`}
+              style={{ paddingLeft: 4 + depth * 12 }}
+            >
+              {kids.length ? (
+                <button
+                  type="button"
+                  className="flex h-7 w-7 shrink-0 items-center justify-center text-[var(--muted)]"
+                  title={open ? "收起" : "展开"}
+                  onClick={() => onToggle(item.id)}
+                >
+                  {open ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+                </button>
+              ) : (
+                <span className="inline-block h-7 w-7 shrink-0" />
+              )}
+              <button
+                type="button"
+                className="min-w-0 flex-1 truncate py-1.5 pr-2 text-left text-[13px]"
+                onClick={() => onOpen(item.id)}
+              >
+                {item.name}
+              </button>
+            </div>
+            {open && kids.length ? (
+              <FolderTree
+                items={items}
+                parentId={item.id}
+                currentId={currentId}
+                openIds={openIds}
+                onToggle={onToggle}
+                onOpen={onOpen}
+                depth={depth + 1}
+              />
+            ) : null}
+          </div>
+        );
+      })}
     </>
   );
 }
@@ -3328,6 +3404,16 @@ function ruleChoice(rule: Partial<KbCleanRule>): KbCleanRule {
   return { how, action, find: rule.find || "", replace: rule.replace || "" };
 }
 
+/** 0 或没填过，表示这段数不限制。数字框里仍留 40，取消勾选后就能用。 */
+function chunkLimitOpen(max: number | undefined) {
+  return max == null || max <= 0;
+}
+
+function chunkLimitText(max: number | undefined) {
+  if (max == null || max <= 0) return "40";
+  return String(max);
+}
+
 function flowChoice(item: KbDocument): KbDocFlow {
   const flow = item.flow;
   const chunk = flow?.chunk;
@@ -3343,7 +3429,7 @@ function flowChoice(item: KbDocument): KbDocFlow {
     vector: flow?.vector !== false,
     chunk_size: flow?.chunk_size || 400,
     chunk_overlap: flow?.chunk_overlap ?? 60,
-    max_chunks: flow?.max_chunks || 40,
+    max_chunks: flow?.max_chunks ?? 40,
   };
 }
 
@@ -3389,7 +3475,8 @@ function PreviewPane({
   const [flow, setFlow] = useState<KbDocFlow>(() => flowChoice(item));
   const [chunkSize, setChunkSize] = useState(() => String(item.flow?.chunk_size || 400));
   const [chunkOverlap, setChunkOverlap] = useState(() => String(item.flow?.chunk_overlap ?? 60));
-  const [maxChunks, setMaxChunks] = useState(() => String(item.flow?.max_chunks || 40));
+  const [maxChunks, setMaxChunks] = useState(() => chunkLimitText(item.flow?.max_chunks));
+  const [noChunkLimit, setNoChunkLimit] = useState(() => chunkLimitOpen(item.flow?.max_chunks));
   const [pane, setPane] = useState<DocPane>("file");
   const [ruleHow, setRuleHow] = useState<KbCleanRule["how"]>("contains");
   const [ruleAction, setRuleAction] = useState<KbCleanRule["action"]>("replace");
@@ -3432,7 +3519,8 @@ function PreviewPane({
     setFlow(flowChoice(item));
     setChunkSize(String(item.flow?.chunk_size || 400));
     setChunkOverlap(String(item.flow?.chunk_overlap ?? 60));
-    setMaxChunks(String(item.flow?.max_chunks || 40));
+    setMaxChunks(chunkLimitText(item.flow?.max_chunks));
+    setNoChunkLimit(chunkLimitOpen(item.flow?.max_chunks));
     const timer = window.setTimeout(() => setShowExtras(true), 0);
     return () => window.clearTimeout(timer);
   }, [item.id]);
@@ -3471,7 +3559,7 @@ function PreviewPane({
       vector: flow.vector,
       chunkSize: num(chunkSize, 400),
       chunkOverlap: num(chunkOverlap, 60),
-      maxChunks: num(maxChunks, 40),
+      maxChunks: noChunkLimit ? 0 : num(maxChunks, 40),
     })
       .then((row) => {
         const message = row.message || row.vector_hint || "已按你选的方式处理这一份。";
@@ -3533,7 +3621,7 @@ function PreviewPane({
       vector: flow.vector,
       chunkSize: num(chunkSize, 400),
       chunkOverlap: num(chunkOverlap, 60),
-      maxChunks: num(maxChunks, 40),
+      maxChunks: noChunkLimit ? 0 : num(maxChunks, 40),
     })
       .then((row) => {
         if (row.quality) setQuality(row.quality);
@@ -3590,6 +3678,8 @@ function PreviewPane({
           chunkSize={chunkSize}
           chunkOverlap={chunkOverlap}
           maxChunks={maxChunks}
+          noChunkLimit={noChunkLimit}
+          onNoChunkLimit={setNoChunkLimit}
           ruleHow={ruleHow}
           ruleAction={ruleAction}
           ruleFind={ruleFind}
