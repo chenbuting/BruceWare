@@ -383,6 +383,22 @@ def _clump_size(scores: list[float]) -> int | None:
     return min(len(head), _ASK_CHUNK_LIMIT)
 
 
+def cliff_look() -> int:
+    """断崖向前看的份数。比留下的上限多 1，用来看到最后一档后面还掉不掉。"""
+
+    return _ASK_CHUNK_LIMIT + 1
+
+
+def keep_by_cliff(ranked: list, fallback: int) -> list:
+    """按相关度落差留下一团。没有明显断崖时，仍留原来的份数。"""
+
+    if not ranked or fallback < 1:
+        return []
+    size = _clump_size([float(item[1]) for item in ranked])
+    keep = fallback if size is None else size
+    return list(ranked[:keep])
+
+
 def _pick_spread(scored: list[ChunkPick], limit: int = _PER_DOC_CHUNKS, gap: int = _INDEX_GAP) -> list[ChunkPick]:
     """按分数取块，彼此隔开，避免全挤在目录附近。"""
 

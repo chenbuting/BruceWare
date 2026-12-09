@@ -49,7 +49,7 @@ import {
   updateKbLibraryPolicy,
   uploadKbDocument,
 } from "@/api/client";
-import type { KbAskKind, KbAskResult, KbChunk, KbCleanRule, KbDocAsset, KbDocFlow, KbDocument, KbEvidenceMode, KbFolder, KbImageGroup, KbLibrary, KbQuality, KbSession, KbVisionEngine, KbWikiList } from "@/api/types";
+import type { KbAskKind, KbAskResult, KbChunk, KbCleanRule, KbDocAsset, KbDocFlow, KbDocument, KbEvidenceMode, KbFolder, KbImageGroup, KbLibrary, KbQuality, KbScoreBar, KbSession, KbVisionEngine, KbWikiList } from "@/api/types";
 import { answerHasAsset, KbAnswerContent } from "@/components/KbAnswerContent";
 import { Drawer } from "@/components/Drawer";
 import { ImageLightbox } from "@/components/ImageLightbox";
@@ -272,6 +272,122 @@ function relatedAskImages(result: KbAskResult) {
 /** 出处里的分数，按百分制保留一位小数。 */
 function sourceScoreText(score: number) {
   return (Math.round(score * 1000) / 10).toFixed(1);
+}
+
+/** 分位点。和后端一样，.5 向偶数取整，断崖线才对得上。 */
+function sourceQuartile(sorted: number[], fraction: number) {
+  if (!sorted.length) return 0;
+  const pos = (sorted.length - 1) * fraction;
+  const base = Math.floor(pos);
+  const fractionPart = pos - base;
+  const index =
+    Math.abs(fractionPart - 0.5) > 1e-9 ? Math.round(pos) : base % 2 === 0 ? base : base + 1;
+  return sorted[Math.max(0, Math.min(sorted.length - 1, index))];
+}
+
+/** 用各段落差算出断崖线。最大那一级不参与画箱子。 */
+function sourceFence(gaps: number[]) {
+  if (gaps.length < 2) return 0;
+  const ordered = [...gaps].sort((a, b) => a - b);
+  const body = ordered.length >= 3 ? ordered.slice(0, -1) : ordered;
+  const low = sourceQuartile(body, 0.25);
+  const high = sourceQuartile(body, 0.75);
+  return high + 1.5 * (high - low);
+}
+
+/** 出处上的落差图。深色点是留下的段，最大落差标在曲线上。 */
+function SourceScoreChart({ bars }: { bars: KbScoreBar[] }) {
+  const gaps = bars.slice(0, -1).map((bar, index) => bar.score - bars[index + 1].score);
+  const biggest = gaps.length ? Math.max(...gaps) : 0;
+  const rest = gaps.reduce((sum, gap) => sum + gap, 0) - biggest;
+  const fence = sourceFence(gaps);
+  const cutAt = gaps.findIndex((gap) => gap > fence && gap > rest);
+  const keptCount = bars.filter((bar) => bar.kept).length;
+  const topScore = bars[0]?.score || 0;
+  const lowScore = bars[bars.length - 1]?.score || topScore;
+  const span = Math.max(topScore - lowScore, 0.001);
+  const width = 320;
+  const height = 78;
+  const padX = 10;
+  const padY = 12;
+  const xAt = (index: number) => padX + (index * (width - padX * 2)) / Math.max(bars.length - 1, 1);
+  const yAt = (score: number) => padY + (1 - (score - lowScore) / span) * (height - padY * 2);
+  const line = bars.map((bar, index) => `${xAt(index)},${yAt(bar.score)}`).join(" ");
+  const biggestAt = gaps.indexOf(biggest);
+
+  return (
+    <div className="mt-2 border border-[var(--line)] bg-[var(--bg)] px-2 py-2">
+      <div className="flex items-baseline justify-between gap-2">
+        <p className="text-[11px] font-medium">落差断崖</p>
+        <p className="text-[10px] text-[var(--muted)]">
+          留下 {keptCount}/{bars.length}
+          {cutAt >= 0 ? " · 已切开" : " · 未切开"}
+        </p>
+      </div>
+      <div className="mt-1 grid grid-cols-3 gap-2 text-[10px]">
+        <p>
+          <span className="block text-[var(--muted)]">最高</span>
+          <span className="font-medium tabular-nums">{sourceScoreText(topScore)}</span>
+        </p>
+        <p>
+          <span className="block text-[var(--muted)]">断崖线</span>
+          <span className="font-medium tabular-nums">{sourceScoreText(fence)}</span>
+        </p>
+        <p>
+          <span className="block text-[var(--muted)]">最大落差</span>
+          <span className="font-medium tabular-nums">{sourceScoreText(biggest)}</span>
+        </p>
+      </div>
+      <svg viewBox={`0 0 ${width} ${height}`} className="mt-1 h-[78px] w-full" role="img" aria-label="各段分数从高到低，深色是留下的">
+        <polyline points={line} fill="none" stroke="var(--line)" strokeWidth="1.5" />
+        {biggestAt >= 0 ? (
+          <line
+            x1={(xAt(biggestAt) + xAt(biggestAt + 1)) / 2}
+            x2={(xAt(biggestAt) + xAt(biggestAt + 1)) / 2}
+            y1={yAt(bars[biggestAt].score)}
+            y2={yAt(bars[biggestAt + 1].score)}
+            stroke={cutAt === biggestAt ? "var(--err)" : "var(--muted)"}
+            strokeWidth="1"
+            strokeDasharray="2 2"
+          />
+        ) : null}
+        {bars.map((bar, index) => (
+          <circle
+            key={`${bar.index}-${index}`}
+            cx={xAt(index)}
+            cy={yAt(bar.score)}
+            r={bar.kept ? 3.2 : 2.4}
+            fill={bar.kept ? "var(--ok)" : "var(--paper)"}
+            stroke={bar.kept ? "var(--ok)" : "var(--muted)"}
+            strokeWidth="1"
+          />
+        ))}
+      </svg>
+      <div className="mt-1 flex items-center gap-1.5 text-[10px] text-[var(--muted)]">
+        <span className="w-16 shrink-0">图号</span>
+        <span className="min-w-0 flex-1">相对最高分</span>
+        <span className="w-8 shrink-0 text-right">分数</span>
+        <span className="w-8 shrink-0 text-right">落差</span>
+      </div>
+      {bars.map((bar, barIndex) => {
+        const top = Math.max(topScore, 0.001);
+        const barWidth = Math.max(4, Math.round((bar.score / top) * 100));
+        const next = bars[barIndex + 1];
+        const gap = next ? sourceScoreText(bar.score - next.score) : "—";
+        const label = bar.figures.length ? `图${bar.figures.join("、")}` : "文字";
+        return (
+          <div key={`${bar.index}-${barIndex}`} className="mt-1 flex items-center gap-1.5 text-[10px]" title={bar.kept ? "这次留下" : "这次没留"}>
+            <span className="w-16 shrink-0 truncate text-[var(--muted)]">{label}</span>
+            <span className="h-1.5 min-w-0 flex-1 bg-[var(--paper)]">
+              <span className="block h-full" style={{ width: `${barWidth}%`, background: bar.kept ? "var(--ok)" : "var(--line)" }} />
+            </span>
+            <span className="w-8 shrink-0 text-right tabular-nums text-[var(--muted)]">{sourceScoreText(bar.score)}</span>
+            <span className="w-8 shrink-0 text-right tabular-nums text-[var(--muted)]">{gap}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
 }
 
 /** 一问一答，聊天气泡：问题靠右，回答靠左。 */
@@ -2083,37 +2199,7 @@ export function KbPage() {
                       </div>
                     ) : null}
                     <p className="mt-1.5 text-[10.5px] text-[var(--muted)]">相关度 {Math.round((hit.score || 0) * 100)}%</p>
-                    {hit.score_bars?.length ? (
-                      <div className="mt-2">
-                        <p className="mb-1 text-[10px] text-[var(--muted)]">
-                          留下 {hit.score_bars.filter((bar) => bar.kept).length} / {hit.score_bars.length} 段。深色是留下的，落差是比下一段高多少。
-                        </p>
-                        <div className="mb-1 flex items-center gap-1.5 text-[10px] text-[var(--muted)]">
-                          <span className="w-16 shrink-0">图号</span>
-                          <span className="min-w-0 flex-1">相对最高分</span>
-                          <span className="w-8 shrink-0 text-right">分数</span>
-                          <span className="w-8 shrink-0 text-right">落差</span>
-                        </div>
-                        {hit.score_bars.map((bar, barIndex) => {
-                          const bars = hit.score_bars || [];
-                          const top = Math.max(...bars.map((item) => item.score), 0.001);
-                          const width = Math.max(4, Math.round((bar.score / top) * 100));
-                          const next = bars[barIndex + 1];
-                          const gap = next ? sourceScoreText(bar.score - next.score) : "—";
-                          const label = bar.figures.length ? `图${bar.figures.join("、")}` : "文字";
-                          return (
-                            <div key={bar.index} className="mt-1 flex items-center gap-1.5 text-[10px]" title={bar.kept ? "这次留下" : "这次没留"}>
-                              <span className="w-16 shrink-0 truncate text-[var(--muted)]">{label}</span>
-                              <span className="h-1.5 min-w-0 flex-1 bg-[var(--bg)]">
-                                <span className="block h-full" style={{ width: `${width}%`, background: bar.kept ? "var(--ok)" : "var(--line)" }} />
-                              </span>
-                              <span className="w-8 shrink-0 text-right text-[var(--muted)]">{sourceScoreText(bar.score)}</span>
-                              <span className="w-8 shrink-0 text-right text-[var(--muted)]">{gap}</span>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    ) : null}
+                    {hit.score_bars?.length ? <SourceScoreChart bars={hit.score_bars} /> : null}
                   </div>
                 ))
               ) : (

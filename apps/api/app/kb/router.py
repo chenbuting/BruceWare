@@ -76,11 +76,14 @@ from app.kb.search import alias_needles, expand_question, folder_scope, search_t
 from app.kb.milvus_store import delete_library_vectors, take_milvus_note
 from app.kb.indexing import PENDING_STATES, run_index, state_hint
 from app.kb.vector import (
+    _VEC_FLOOR,
     chunk_dict,
     clear_chunks,
     list_chunks,
     cosine,
+    cliff_look,
     hybrid_rank,
+    keep_by_cliff,
     pack_ask_snippets,
     score_chunks,
     supplement_hits,
@@ -986,22 +989,20 @@ def _focus_material(question: str, search_q: str) -> str:
 def _materials_choose(
     db: Session, library_id: int, question: str, search_q: str, rows: list, chunk_best: dict
 ) -> tuple[list, bool]:
-    """按语义和向量挑。不按年份把其它资料滤掉。"""
+    """按语义和向量挑。落差大就切开，挤在一起就多留。不按年份滤掉。"""
 
     query = _focus_material(question, search_q)
     lib = db.get(KbLibrary, library_id)
     aliases = parse_policy(lib)["aliases"] if lib is not None else []
     query = expand_question(query, aliases)
     kw_scores = keyword_scores(db, library_id, query, rows)
-    ranked = hybrid_rank(query, rows, chunk_best, top_k=8, kw_scores=kw_scores)
+    ranked = hybrid_rank(query, rows, chunk_best, top_k=cliff_look(), kw_scores=kw_scores)
     used_vector = bool(chunk_best)
-    picked = [(row, score) for row, score, _pieces in ranked]
-    if not picked:
-        return [], used_vector
-    best = picked[0][1]
-    floor = max(0.28, best * 0.72)
-    kept = [row for row, score in picked if score >= floor]
-    return kept[:3], used_vector
+    # 低于向量最低分的不参与，避免把几乎不相关的也留下。
+    ranked = [item for item in ranked if item[1] >= _VEC_FLOOR]
+    # 没有断崖时仍留原来的 3 份。
+    kept = keep_by_cliff(ranked, fallback=3)
+    return [row for row, _score, _pieces in kept], used_vector
 
 
 def _material_one_page(question: str, split_words: list[str] | None = None) -> bool:
@@ -1930,12 +1931,17 @@ def _prepare_ask(library_id: int, body: AskIn, db):
         return {"early": early, "question": question}, None
     mode = resolve_mode(policy["evidence_mode"], body.evidence_mode)
     kw_scores = keyword_scores(db, library_id, search_q, rows)
+    # 没有断崖时仍留原来的 6 份。顺着关系再查不走这里。
+    core = keep_by_cliff(
+        hybrid_rank(search_q, rows, chunk_best, top_k=cliff_look(), kw_scores=kw_scores),
+        fallback=6,
+    )
     ranked_full = pack_ask_snippets(
         search_q,
         supplement_hits(
             search_q,
             rows,
-            hybrid_rank(search_q, rows, chunk_best, kw_scores=kw_scores),
+            core,
             chunk_best,
             kw_scores=kw_scores,
         ),
