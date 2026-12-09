@@ -84,6 +84,8 @@ from app.kb.vector import (
     cliff_look,
     hybrid_rank,
     keep_by_cliff,
+    merge_doc_hits,
+    merge_ranked,
     pack_ask_snippets,
     score_chunks,
     supplement_hits,
@@ -204,10 +206,11 @@ ASK_ANSWER_TIMEOUT = 120
 
 
 class AskTurnIn(BaseModel):
-    """前端传来的上一轮问答，只用来听懂指代。"""
+    """前端传来的上一轮问答，只用来听懂指代。search_extra 是这一轮页面记下的补充说法。"""
 
     question: str = Field(default="", max_length=2000)
     answer: str = Field(default="", max_length=8000)
+    search_extra: str | None = None
 
 
 class AskIn(BaseModel):
@@ -1557,14 +1560,16 @@ def _ask_style(mode: str, rule: str) -> str:
 
 
 def _ask_history(items: list[AskTurnIn]) -> list[AskTurnIn]:
-    """只留最近几轮里问、答都有的。当前这句另算，所以最多再带 5 轮。"""
+    """只留最近几轮里问、答都有的。当前这句另算，所以最多再带 5 轮。补充说法跟着这一页走。"""
 
     cleaned: list[AskTurnIn] = []
     for item in items:
         question = item.question.strip()
         answer = item.answer.strip()
         if question and answer:
-            cleaned.append(AskTurnIn(question=question, answer=answer[:4000]))
+            cleaned.append(
+                AskTurnIn(question=question, answer=answer[:4000], search_extra=item.search_extra)
+            )
     return cleaned[-(ASK_HISTORY_LIMIT - 1) :]
 
 
@@ -1577,12 +1582,12 @@ def _search_question(question: str, history: list[AskTurnIn]) -> str:
     return question
 
 
-def _rewrite_search(question: str) -> str:
-    """按这句问话的意思补检索说法，不写死对照表。失败就仍用原句。"""
+def _search_extra(question: str) -> str:
+    """按这句问话补一段检索说法。失败或没有就返回空，不写死对照表。"""
 
     q = (question or "").strip()
     if not q or not llm_public().get("has_key"):
-        return q
+        return ""
     try:
         text = chat_complete(
             [
@@ -1600,11 +1605,31 @@ def _rewrite_search(question: str) -> str:
             timeout=18,
         )
     except Exception:
-        return q
-    extra = " ".join((text or "").split())
+        return ""
+    return " ".join((text or "").split())[:160]
+
+
+def _remembered_extra(question: str, history: list[AskTurnIn]) -> str | None:
+    """这一句和上一句去首尾空格后一样，就沿用页面记下的补充说法。"""
+
+    if not history:
+        return None
+    last = history[-1]
+    if last.question.strip() != (question or "").strip():
+        return None
+    if last.search_extra is None:
+        return None
+    return last.search_extra.strip()[:160]
+
+
+def _rewrite_search(question: str) -> str:
+    """原句后面接上补充说法。拿资料仍走这一条。失败就仍用原句。"""
+
+    q = (question or "").strip()
+    extra = _search_extra(q)
     if not extra:
         return q
-    return f"{q}\n{extra[:160]}"
+    return f"{q}\n{extra}"
 
 
 def _ask_messages(
@@ -1663,11 +1688,14 @@ def _ask_messages(
 
 
 def _save_ask(db, library_id: int, session_id: int | None, question: str, payload: dict) -> dict:
-    """回答成功后写入当前会话，失败的提问不建空会话。"""
+    """回答成功后写入当前会话，失败的提问不建空会话。补充说法只回给这一页，不落库。"""
 
+    extra = payload.pop("search_extra", None)
     session = ensure_session(db, library_id, session_id, question)
     save_turn(db, session, question, payload)
     payload["session_id"] = session.id
+    if extra is not None:
+        payload["search_extra"] = extra
     return payload
 
 
@@ -1913,11 +1941,11 @@ def _prepare_ask(library_id: int, body: AskIn, db):
     rows = [row for row in rows if not row.disabled]
     history = _ask_history(body.history)
     policy = parse_policy(lib)
-    search_q = expand_question(_rewrite_search(_search_question(question, history)), policy["aliases"])
     # 提问只读：只对已索引好的资料做向量召回，不在请求里补正文、抽图或算向量。
     vector_ids = {row.id for row in rows if (row.index_state or "") == "vector_ready"}
-    chunk_best = score_chunks(db, library_id, search_q, vector_ids)
     if ask_kind == "materials":
+        search_q = expand_question(_rewrite_search(_search_question(question, history)), policy["aliases"])
+        chunk_best = score_chunks(db, library_id, search_q, vector_ids)
         early = _materials_early(db, library_id, question, search_q, rows, chunk_best)
         if policy["audit_mode"] != "off":
             early["audit"] = audit_answer(
@@ -1930,12 +1958,23 @@ def _prepare_ask(library_id: int, body: AskIn, db):
             )
         return {"early": early, "question": question}, None
     mode = resolve_mode(policy["evidence_mode"], body.evidence_mode)
+    base_raw = _search_question(question, history)
+    remembered = _remembered_extra(question, history)
+    extra_raw = remembered if remembered is not None else _search_extra(base_raw)
+    search_q = expand_question(base_raw, policy["aliases"])
+    extra_q = expand_question(extra_raw, policy["aliases"]) if extra_raw.strip() else ""
+    if extra_q.strip() == search_q.strip():
+        extra_q = ""
+    chunk_best = score_chunks(db, library_id, search_q, vector_ids)
     kw_scores = keyword_scores(db, library_id, search_q, rows)
+    ranked_paths = [hybrid_rank(search_q, rows, chunk_best, top_k=cliff_look(), kw_scores=kw_scores)]
+    if extra_q:
+        extra_hits = score_chunks(db, library_id, extra_q, vector_ids)
+        extra_kw = keyword_scores(db, library_id, extra_q, rows)
+        chunk_best = merge_doc_hits(chunk_best, extra_hits)
+        ranked_paths.append(hybrid_rank(extra_q, rows, extra_hits, top_k=cliff_look(), kw_scores=extra_kw))
     # 没有断崖时仍留原来的 6 份。顺着关系再查不走这里。
-    core = keep_by_cliff(
-        hybrid_rank(search_q, rows, chunk_best, top_k=cliff_look(), kw_scores=kw_scores),
-        fallback=6,
-    )
+    core = keep_by_cliff(merge_ranked(ranked_paths, chunk_best), fallback=6)
     ranked_full = pack_ask_snippets(
         search_q,
         supplement_hits(
@@ -2008,6 +2047,7 @@ def _prepare_ask(library_id: int, body: AskIn, db):
         "wiki_update_hint": "",
         "used_vector": False,
         "ask_kind": ask_kind,
+        "search_extra": extra_raw,
     }
     if not ranked:
         return {"early": empty, "question": question}, None
@@ -2021,6 +2061,7 @@ def _prepare_ask(library_id: int, body: AskIn, db):
                 "wiki_update_hint": "",
                 "used_vector": used_vector,
                 "ask_kind": ask_kind,
+                "search_extra": extra_raw,
             },
             "question": question,
         }, None
@@ -2045,6 +2086,7 @@ def _prepare_ask(library_id: int, body: AskIn, db):
         "used_vector": used_vector,
         "audit_enabled": policy["audit_mode"] != "off",
         "should_learn": ask_kind == "answer" and policy["wiki_enabled"] and policy["wiki_learn"] and bool(citations),
+        "search_extra": extra_raw,
     }, None
 
 
@@ -2115,6 +2157,8 @@ def _finalize_llm_ask(prep: dict, answer: str) -> dict:
         "used_vector": prep["used_vector"],
         "ask_kind": prep["ask_kind"],
     }
+    if "search_extra" in prep:
+        payload["search_extra"] = prep["search_extra"]
     payload["audit"] = _audit_payload(prep, answer, citations)
     return payload
 

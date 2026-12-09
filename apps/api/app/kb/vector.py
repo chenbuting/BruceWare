@@ -399,6 +399,53 @@ def keep_by_cliff(ranked: list, fallback: int) -> list:
     return list(ranked[:keep])
 
 
+def merge_doc_hits(left: DocHits, right: DocHits) -> DocHits:
+    """两路抽到的段按份合起来，再按这份自己的断崖留。只出现在一路里的份保持原样。"""
+
+    if not right:
+        return left
+    if not left:
+        return right
+    merged: DocHits = {}
+    for document_id in set(left) | set(right):
+        primary = left.get(document_id)
+        secondary = right.get(document_id)
+        if primary is None or secondary is None:
+            packed = primary or secondary
+            if packed is not None:
+                merged[document_id] = packed
+            continue
+        by_index: dict[int, tuple[float, str]] = {}
+        for index, score, text in list(primary[1]) + list(secondary[1]):
+            old = by_index.get(index)
+            if old is None or score > old[0]:
+                by_index[index] = (score, text)
+        candidates = [(index, score, text) for index, (score, text) in by_index.items()]
+        candidates.sort(key=lambda item: item[1], reverse=True)
+        if not candidates:
+            continue
+        size = _clump_size([item[1] for item in candidates])
+        spread = candidates[:size] if size is not None else _pick_spread(candidates)
+        selected = _with_neighbors(by_index, spread, candidates[0][0])
+        merged[document_id] = (max(primary[0], secondary[0]), selected, _score_bars(candidates, selected))
+    return merged
+
+
+def merge_ranked(groups: list[list], hits: DocHits) -> list:
+    """同一份资料取两路里更高的分。段用合并断崖之后的结果。"""
+
+    best: dict[int, tuple] = {}
+    for ranked in groups:
+        for row, score, _pieces in ranked:
+            old = best.get(row.id)
+            if old is not None and float(score) <= float(old[1]):
+                continue
+            packed = hits.get(row.id, (0.0, []))
+            pieces = packed[1] if len(packed) > 1 else []
+            best[row.id] = (row, float(score), pieces)
+    return sorted(best.values(), key=lambda item: item[1], reverse=True)
+
+
 def _pick_spread(scored: list[ChunkPick], limit: int = _PER_DOC_CHUNKS, gap: int = _INDEX_GAP) -> list[ChunkPick]:
     """按分数取块，彼此隔开，避免全挤在目录附近。"""
 

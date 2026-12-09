@@ -1090,6 +1090,7 @@ export function KbPage() {
     const history = askTurns.slice(-(ASK_TURN_LIMIT - 1)).map((turn) => ({
       question: turn.question,
       answer: turn.result.answer,
+      search_extra: turn.result.search_extra ?? null,
     }));
     const ctrl = new AbortController();
     const route = { key };

@@ -374,6 +374,8 @@ export type KbAskResult = {
   session_id?: number;
   ask_kind?: KbAskKind;
   audit?: KbAudit;
+  /** 这一轮的补充说法。只跟着页面走，不进会话记录。 */
+  search_extra?: string;
   /** 拿资料图太多时先不铺图，等人点开。 */
   hold_images?: boolean;
 };
@@ -419,10 +421,11 @@ export type KbSessionDetail = KbSession & {
   turns: { question: string; result: KbAskResult }[];
 };
 
-/** 发给后端的上一轮问答，只帮听懂指代。 */
+/** 发给后端的上一轮问答。search_extra 只在这一页传来传去，刷新后就没了。 */
 export type KbAskHistoryItem = {
   question: string;
   answer: string;
+  search_extra?: string | null;
 };
 
 export type KbCleanRule = {
