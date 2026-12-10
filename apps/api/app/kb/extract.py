@@ -40,8 +40,12 @@ def extract_search_text(
     sheet_sheets: int | None = None,
     mode: str = "standard",
     hint: str = "",
+    stats: dict | None = None,
 ) -> str:
-    """按后缀抽正文，失败返回空字符串。collapse=False 时保留换行，给预览用。"""
+    """按后缀抽正文，失败返回空字符串。collapse=False 时保留换行，给预览用。
+
+    stats 传入时写入 original：截断和收空白之前的字数。
+    """
 
     suffix = Path(file_name or "").suffix.lower()
     rows = sheet_rows or _SHEET_ROWS
@@ -67,6 +71,9 @@ def extract_search_text(
         raise
     except Exception:
         text = ""
+    # 字数要在截断、收空白之前量。量晚了就是已经缩短的长度。
+    if stats is not None:
+        stats["original"] = len(text)
     if suffix in _SHEET_SUFFIXES:
         limit = sheet_limit or _SHEET_MAX_CHARS
     else:

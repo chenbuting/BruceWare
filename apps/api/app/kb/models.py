@@ -64,6 +64,8 @@ class KbDocument(Base):
     chunk_count = Column(Integer, nullable=False, default=0)
     indexed_chars = Column(Integer, nullable=False, default=0)
     total_chars = Column(Integer, nullable=False, default=0)
+    # 截断和收空白之前的字数。0 表示还没量过，页面不显示。
+    original_chars = Column(Integer, nullable=False, default=0)
     # 1 表示停用：提问跳过，原件和向量仍留着
     disabled = Column(Integer, nullable=False, default=0)
     # 表格格子 JSON。抽失败就空着，回答仍用 search_text

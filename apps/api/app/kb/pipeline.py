@@ -11,8 +11,16 @@ from app.kb.extract import extract_search_text
 from app.kb.models import KbDocument
 
 
-def search_text_for_index(file_name: str, data: bytes, policy: dict | None = None) -> str:
-    """按本库的解析和清洗设置抽出检索正文。预览原文不要走这里。"""
+def search_text_for_index(
+    file_name: str,
+    data: bytes,
+    policy: dict | None = None,
+    stats: dict | None = None,
+) -> str:
+    """按本库的解析和清洗设置抽出检索正文。预览原文不要走这里。
+
+    stats 传入时带上截断前的字数。
+    """
 
     rules = policy or {}
     collapse = bool(rules.get("clean_collapse", True))
@@ -23,6 +31,7 @@ def search_text_for_index(file_name: str, data: bytes, policy: dict | None = Non
         text_limit=rules.get("text_limit") or None,
         sheet_limit=rules.get("sheet_limit") or None,
         sheet_rows=rules.get("sheet_rows") or None,
+        stats=stats,
     )
 
 

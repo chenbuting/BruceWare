@@ -93,6 +93,37 @@ def _insert(db: Session, row: KbDocument) -> None:
     )
 
 
+def active_fts_aligned(db: Session, library_id: int) -> bool:
+    """未停用的资料是否都在全文索引里。
+
+    索引表没有停用这一列，所以按资料 id 数，不数表的总行数。
+    不是 SQLite 时没法建这张表，当作不用重建。
+    """
+
+    if not _ensure(db):
+        return True
+    active_ids = [
+        int(item)
+        for item in db.scalars(
+            select(KbDocument.id).where(
+                KbDocument.library_id == library_id,
+                KbDocument.disabled == 0,
+            )
+        ).all()
+    ]
+    if not active_ids:
+        return True
+    try:
+        found = db.execute(
+            text(f"SELECT document_id FROM {_TABLE} WHERE library_id = :lib"),
+            {"lib": int(library_id)},
+        ).all()
+    except Exception:
+        return False
+    have = {int(row[0]) for row in found}
+    return all(item in have for item in active_ids)
+
+
 def sync_document_fts(db: Session, row: KbDocument) -> None:
     """资料正文/标题/标签变了就重写这一行。失败不影响主流程。"""
 

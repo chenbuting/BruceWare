@@ -225,6 +225,7 @@ def _read_raw(row: KbDocument, flow: dict) -> tuple[str, int, int, bytes | None]
         except (ValueError, OSError):
             draft = b""
         if draft:
+            stats: dict = {}
             raw_text = extract_search_text(
                 "整理稿.docx",
                 draft,
@@ -234,13 +235,16 @@ def _read_raw(row: KbDocument, flow: dict) -> tuple[str, int, int, bytes | None]
                 sheet_rows=sheet_rows,
                 mode=str(flow.get("parse") or "standard"),
                 hint=str(flow.get("parse_hint") or ""),
+                stats=stats,
             )
+            row.original_chars = int(stats.get("original") or 0)
             return raw_text, limit, sheet_rows, draft
     try:
         data = abs_path(row.library_id, row.rel_path).read_bytes()
     except (ValueError, OSError):
         saved = _saved_parsed(row)
         return saved, limit, sheet_rows, None
+    stats: dict = {}
     raw_text = extract_search_text(
         row.file_name,
         data,
@@ -250,7 +254,9 @@ def _read_raw(row: KbDocument, flow: dict) -> tuple[str, int, int, bytes | None]
         sheet_rows=sheet_rows,
         mode=str(flow.get("parse") or "standard"),
         hint=str(flow.get("parse_hint") or ""),
+        stats=stats,
     )
+    row.original_chars = int(stats.get("original") or 0)
     return raw_text, limit, sheet_rows, data
 
 

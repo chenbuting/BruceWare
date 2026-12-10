@@ -477,6 +477,7 @@ export type KbDocument = {
   chunk_count?: number;
   indexed_chars?: number;
   total_chars?: number;
+  original_chars?: number;
   clean_edited?: boolean;
   disabled?: boolean;
   has_ready_draft?: boolean;

@@ -202,8 +202,14 @@ def main() -> int:
                     f"  逐篇 {item['q'][:22]:<24} {titles[prev['per_doc_top']]} -> {titles[item['per_doc_top']]}"
                     f"  {'对了' if item['per_doc_hit'] else '错了'}"
                 )
+            if "fts_top" in prev and prev["fts_top"] != item["fts_top"]:
+                changed += 1
+                print(
+                    f"  全文 {item['q'][:22]:<24} {titles[prev['fts_top']]} -> {titles[item['fts_top']]}"
+                    f"  {'对了' if item['fts_hit'] else '错了'}"
+                )
         if not changed:
-            print("  逐篇排序没有变化")
+            print("  排序没有变化")
     return 0
 
 

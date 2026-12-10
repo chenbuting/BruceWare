@@ -68,6 +68,7 @@ from app.kb import vector_cache
 from app.kb.retrieval_index import (
     delete_document_fts,
     delete_library_fts,
+    active_fts_aligned,
     keyword_scores,
     rebuild_library_fts,
     sync_document_fts,
@@ -308,6 +309,7 @@ def _doc_dict(row: KbDocument, db: Session | None = None) -> dict:
         "chunk_count": int(row.chunk_count or 0),
         "indexed_chars": int(row.indexed_chars or 0),
         "total_chars": int(row.total_chars or 0),
+        "original_chars": int(row.original_chars or 0),
         "clean_edited": bool(row.clean_edited),
         "disabled": bool(row.disabled),
         "has_ready_draft": bool(ready_draft_rel(row)),
@@ -739,7 +741,8 @@ def _store_uploaded_document(
         return fail(f"库里已有相同文件「{existing.title or existing.file_name}」，确认后可另存")
     kind = kind_of(file_name)
     policy = parse_policy(lib)
-    clean_text = search_text_for_index(file_name, data, policy)
+    length: dict = {}
+    clean_text = search_text_for_index(file_name, data, policy, stats=length)
     row = KbDocument(
         library_id=library_id,
         folder_id=folder_id,
@@ -756,6 +759,7 @@ def _store_uploaded_document(
         clean_edited=0,
         index_state="text_ready",
         total_chars=len(clean_text),
+        original_chars=int(length.get("original") or 0),
         extra="",
         sheet_json=extract_sheet_grid(file_name, data, policy["sheet_rows"]),
         updated_at=datetime.utcnow(),
@@ -868,9 +872,11 @@ def _fill_search_text(row: KbDocument, db: Session, force: bool = False) -> None
         return
     lib = db.get(KbLibrary, row.library_id)
     policy = parse_policy(lib) if lib is not None else None
-    text = search_text_for_index(row.file_name, data, policy)
+    length: dict = {}
+    text = search_text_for_index(row.file_name, data, policy, stats=length)
     if force or sheet or not (row.search_text or "").strip():
         row.search_text = text
+        row.original_chars = int(length.get("original") or 0)
         sync_document_fts(db, row)
     if sheet:
         grid = extract_sheet_grid(row.file_name, data, None if policy is None else policy["sheet_rows"])
@@ -2651,6 +2657,8 @@ def index_library(
         try:
             state, _status = run_index(db, row, force=True)
             row.updated_at = datetime.utcnow()
+            # 放在提交前。失败会和这份资料一起撤回。函数自己不会提交。
+            sync_document_fts(db, row)
             db.commit()
         except Exception as exc:
             # 一份失败不拖累前面已经索引好的。
@@ -2669,8 +2677,9 @@ def index_library(
             done += 1
             if state == "vector_ready":
                 vectors += 1
-    # 关键词索引只在点索引时补齐，提问时发现不齐会退回逐篇打分。
-    rebuild_library_fts(db, library_id)
+    # 这一批已经逐份写过。只有未停用的资料没到齐时才整库重建。
+    if not active_fts_aligned(db, library_id):
+        rebuild_library_fts(db, library_id)
     remaining = db.scalar(
         select(func.count())
         .select_from(KbDocument)

@@ -110,6 +110,14 @@ function shortDate(raw?: string) {
   return text || "—";
 }
 
+/** 全文比收进库里的长时提示。0 表示还没量过，不显示。 */
+function keptCharsNote(item: KbDocument): string {
+  const full = item.original_chars || 0;
+  const kept = item.total_chars || 0;
+  if (full <= 0 || kept <= 0 || full <= kept) return "";
+  return `全文约 ${full} 字，只收了前 ${kept} 字`;
+}
+
 function tagList(raw?: string) {
   const text = (raw || "").trim();
   if (!text) return [];
@@ -1909,6 +1917,7 @@ export function KbPage() {
                   const active = preview?.id === item.id;
                   const recognizing = visionDocId === item.id;
                   const rowBusy = busy || (visionDocId != null && !recognizing);
+                  const cutNote = keptCharsNote(item);
                   return (
                     <div
                       key={item.id}
@@ -1923,6 +1932,7 @@ export function KbPage() {
                             {item.has_ready_draft ? " · 含整理稿" : ""}
                             {item.disabled ? " · 已停用" : ""}
                           </span>
+                          {cutNote ? <span className="block truncate text-[11px] text-[var(--muted)]">{cutNote}</span> : null}
                         </span>
                       </button>
                       <div className="hidden min-w-0 gap-1 sm:flex">

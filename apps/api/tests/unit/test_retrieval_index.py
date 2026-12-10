@@ -19,7 +19,12 @@ if str(_API_ROOT) not in sys.path:
 from app.db.session import connect_database, dispose_database, get_engine, new_session  # noqa: E402
 from app.kb import vector_cache  # noqa: E402
 from app.kb.models import KbChunk, KbDocument, KbLibrary  # noqa: E402
-from app.kb.retrieval_index import keyword_scores, rebuild_library_fts, sync_document_fts  # noqa: E402
+from app.kb.retrieval_index import (  # noqa: E402
+    active_fts_aligned,
+    keyword_scores,
+    rebuild_library_fts,
+    sync_document_fts,
+)
 from app.data.tables import list_table_names  # noqa: E402
 
 
@@ -96,6 +101,46 @@ def test_fts_rebuilds_when_missing():
         scores = keyword_scores(db, lib.id, "合同金额", [first, second], min_docs=1)
         assert scores is not None
         assert scores.get(second.id, 0) > 0
+    finally:
+        db.close()
+        dispose_database()
+        folder.cleanup()
+
+
+def test_active_fts_aligned_ignores_disabled():
+    """未停用的资料都在索引里才算齐。停用的不算进去。"""
+
+    folder, db = _fresh()
+    try:
+        lib = KbLibrary(name="L")
+        db.add(lib)
+        db.flush()
+        first = KbDocument(
+            library_id=lib.id,
+            title="第一份",
+            file_name="a.txt",
+            search_text="质保期为 12 个月。",
+            clean_text="质保期为 12 个月。",
+            index_state="vector_ready",
+        )
+        second = KbDocument(
+            library_id=lib.id,
+            title="第二份",
+            file_name="b.txt",
+            search_text="验收标准是合同金额。",
+            clean_text="验收标准是合同金额。",
+            index_state="vector_ready",
+        )
+        db.add_all([first, second])
+        db.commit()
+        sync_document_fts(db, first)
+        db.commit()
+        assert active_fts_aligned(db, lib.id) is False
+        assert rebuild_library_fts(db, lib.id)
+        assert active_fts_aligned(db, lib.id) is True
+        second.disabled = 1
+        db.commit()
+        assert active_fts_aligned(db, lib.id) is True
     finally:
         db.close()
         dispose_database()

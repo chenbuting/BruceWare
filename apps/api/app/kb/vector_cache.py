@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import json
 import math
 
 from sqlalchemy import select
@@ -39,12 +38,12 @@ def _build(db: Session, library_id: int, profile: str):
     texts: list[str] = []
     vectors: list[list[float]] = []
     dim = 0
+    # 放在函数里再引用，避免和 vector.py 互相导入。
+    from app.kb.vector import _parse_vec
+
     for row in rows:
-        try:
-            vec = json.loads(row.embedding or "")
-        except json.JSONDecodeError:
-            continue
-        if not isinstance(vec, list) or not vec:
+        vec = _parse_vec(row.embedding or "")
+        if not vec:
             continue
         if dim and len(vec) != dim:
             continue

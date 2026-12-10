@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import math
 import re
+import struct
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -53,14 +55,34 @@ def _index_parts(row: KbDocument, body: str, size: int, overlap: int, limit: int
     return parts
 
 
+def _dump_vec(values: list[float]) -> str:
+    """向量写成 base64 文字。比 JSON 短，读的时候仍认以 [ 开头的旧数据。"""
+
+    packed = struct.pack(f"<{len(values)}f", *[float(item) for item in values])
+    return base64.b64encode(packed).decode("ascii")
+
+
 def _parse_vec(raw: str) -> list[float]:
+    """读出向量。空字符串返回空列表。以 [ 开头的是旧 JSON，其余按 base64。"""
+
+    text = (raw or "").strip()
+    if not text:
+        return []
+    if text.startswith("["):
+        try:
+            data = json.loads(text)
+        except json.JSONDecodeError:
+            return []
+        if not isinstance(data, list):
+            return []
+        return [float(item) for item in data]
     try:
-        data = json.loads(raw or "")
-    except json.JSONDecodeError:
+        blob = base64.b64decode(text, validate=True)
+    except Exception:
         return []
-    if not isinstance(data, list):
+    if not blob or len(blob) % 4:
         return []
-    return [float(item) for item in data]
+    return list(struct.unpack(f"<{len(blob) // 4}f", blob))
 
 
 def cosine(a: list[float], b: list[float]) -> float:
@@ -235,7 +257,7 @@ def update_chunk_text(db: Session, row: KbChunk, text: str, embed: bool = True) 
         return row, _fail_status(exc)
     if not vectors:
         return row, "failed"
-    row.embedding = json.dumps(vectors[0], ensure_ascii=False)
+    row.embedding = _dump_vec(vectors[0])
     row.profile = embedding_profile()
     upsert_vectors(row.library_id, row.document_id, row.profile, [(row.chunk_index, vectors[0])])
     doc = db.get(KbDocument, row.document_id)
@@ -325,7 +347,7 @@ def index_document(db: Session, row: KbDocument, force: bool = False) -> str:
                 document_id=row.id,
                 chunk_index=index,
                 text=text,
-                embedding=json.dumps(vec, ensure_ascii=False),
+                embedding=_dump_vec(vec),
                 profile=profile,
             )
         )
@@ -603,7 +625,7 @@ def embed_current_chunks(db: Session, row: KbDocument) -> str:
         return "failed:向量条数对不上"
     profile = embedding_profile()
     for item, vec in zip(chunks, vectors):
-        item.embedding = json.dumps(vec, ensure_ascii=False)
+        item.embedding = _dump_vec(vec)
         item.profile = profile
     saved = list_chunks(db, row.id)
     mark_vector_ready(row, saved)

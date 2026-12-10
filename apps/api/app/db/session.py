@@ -122,6 +122,7 @@ def _ensure_kb_columns(engine: Engine) -> None:
         "chunk_count": "INTEGER DEFAULT 0",
         "indexed_chars": "INTEGER DEFAULT 0",
         "total_chars": "INTEGER DEFAULT 0",
+        "original_chars": "INTEGER DEFAULT 0",
     }
     with engine.begin() as conn:
         for name, ddl in additions.items():
