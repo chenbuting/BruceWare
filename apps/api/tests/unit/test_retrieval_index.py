@@ -25,6 +25,7 @@ from app.kb.retrieval_index import (  # noqa: E402
     rebuild_library_fts,
     sync_document_fts,
 )
+from app.kb.vector import supplement_hits  # noqa: E402
 from app.data.tables import list_table_names  # noqa: E402
 
 
@@ -145,6 +146,84 @@ def test_active_fts_aligned_ignores_disabled():
         db.close()
         dispose_database()
         folder.cleanup()
+
+
+def test_fts_scores_stay_close():
+    """长资料和短资料都命中时，分差保持 0.03，断崖不会只留一份。"""
+
+    folder, db = _fresh()
+    try:
+        lib = KbLibrary(name="L")
+        db.add(lib)
+        db.flush()
+        long_doc = KbDocument(
+            library_id=lib.id,
+            title="一些业绩合同",
+            file_name="a.docx",
+            search_text="履约保证金 " * 800 + "市政道路合同",
+            clean_text="履约保证金",
+            index_state="vector_ready",
+        )
+        short_doc = KbDocument(
+            library_id=lib.id,
+            title="资质文件",
+            file_name="b.docx",
+            search_text="营业执照 人员 设备",
+            clean_text="营业执照 人员 设备",
+            index_state="vector_ready",
+        )
+        db.add_all([long_doc, short_doc])
+        db.commit()
+        assert rebuild_library_fts(db, lib.id)
+        scores = keyword_scores(
+            db,
+            lib.id,
+            "履约保证金和营业执照",
+            [long_doc, short_doc],
+            min_docs=1,
+        )
+        assert scores is not None
+        assert long_doc.id in scores and short_doc.id in scores
+        got = sorted(scores.values(), reverse=True)
+        assert got[0] == 1.0
+        assert round(got[0] - got[1], 2) == 0.03
+    finally:
+        db.close()
+        dispose_database()
+        folder.cleanup()
+
+
+def test_supplement_separates_empty_scores():
+    """空字典表示全文索引跑过但没中。None 才退回逐篇。底分 0.2 仍在。"""
+
+    class Row:
+        def __init__(self, doc_id: int, text: str):
+            self.id = doc_id
+            self.title = ""
+            self.file_name = "a.txt"
+            self.tags = ""
+            self.search_text = text
+
+    question = "硬盘容量"
+    ranked_row = Row(1, "员工考勤")
+    extra = Row(2, "服务器硬盘容量是三十太字节")
+    ranked = [(ranked_row, 0.5, [])]
+    rows = [ranked_row, extra]
+
+    missed = supplement_hits(question, rows, ranked, {}, kw_scores=None)
+    assert missed[-1][0].id == 2
+    assert missed[-1][1] > 0.2
+
+    empty = supplement_hits(question, rows, ranked, {}, kw_scores={})
+    assert empty[-1][0].id == 2
+    assert empty[-1][1] == 0.2
+
+    given = supplement_hits(question, rows, ranked, {}, kw_scores={2: 0.85})
+    assert given[-1][1] == 0.85
+
+    missing = supplement_hits(question, rows, ranked, {}, kw_scores={99: 0.9})
+    assert missing[-1][0].id == 2
+    assert missing[-1][1] == 0.2
 
 
 def test_vector_cache_hit_and_invalidate():

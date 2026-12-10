@@ -837,7 +837,9 @@ def supplement_hits(
         blob = _haystack(row)
         if not any(term in blob for term in missing):
             continue
-        kw = score_document(question, row)
+        # None 表示没走全文索引，用逐篇。空字典表示走了但没中，不能当成没走。
+        # 0.2 是补进来的底分，全文分更低时仍会被抬到 0.2。
+        kw = kw_scores.get(row.id, 0.0) if kw_scores is not None else score_document(question, row)
         packed = chunk_best.get(row.id, (0.0, []))
         vec = packed[0]
         pieces = packed[1] if len(packed) > 1 else []

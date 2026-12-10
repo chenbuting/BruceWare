@@ -14,8 +14,8 @@ from app.kb.models import KbDocument
 from app.kb.search import search_terms
 
 _TABLE = "kb_docs_fts"
-# 不满 300 份仍走逐篇打分。固定问句里，全文索引比逐篇少对一句，目录会压过真合同。
-# 门槛先留着，不是因为全文索引更慢。299 份和 300 份走的路不一样。
+# 不满 300 份仍走逐篇打分。命中后按名次写成挨近的分，一份长资料不会把后面的挤掉。
+# 固定问句里全文比逐篇少对一句。门槛先留着。299 份和 300 份走的路不一样。
 _FTS_MIN_DOCS = 300
 
 
@@ -172,6 +172,8 @@ def keyword_scores(
 ) -> dict[int, float] | None:
     """返回 {资料 id: 0~1}。索引不可用或份数太少时返回 None，让调用方退回逐篇打分。
 
+    全文索引负责找出有这些词的资料。分数按名次挨着写：第 1 名 1.0，后面每名少 0.03，最低 0.1。
+    前几名分差很小，断崖不会只留下一份很长的资料。
     min_docs 只给测试和基准用来强制走 FTS。平时不传，用 _FTS_MIN_DOCS。
     """
 
@@ -216,6 +218,7 @@ def keyword_scores(
     for index, (document_id, _score) in enumerate(found):
         doc_id = int(document_id)
         if doc_id in doc_ids:
+            # 名次挨着给分。不用逐篇分，避免一份长资料和短资料被断崖切开。
             scores[doc_id] = max(0.1, 1.0 - index * 0.03)
     return scores
 
