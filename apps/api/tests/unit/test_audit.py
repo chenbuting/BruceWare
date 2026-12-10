@@ -182,6 +182,50 @@ def test_external_image_in_answer_flagged():
     assert "external_image_in_answer" in _codes(result)
 
 
+def test_chinese_numbers_use_the_same_canon():
+    """中文数字和阿拉伯数字落到同一套标准值。提醒时仍显示原来的写法。"""
+
+    cases = [
+        ("百分之五", "5%", False),
+        ("百分之五", "百分之十二", True),
+        ("捌拾万元", "80万元", False),
+        ("捌拾万元", "800000元", False),
+        ("捌拾万元", "一百二十万元", True),
+        ("壹亿贰仟万元", "1.2亿元", False),
+        ("壹亿贰仟万元", "120000000元", False),
+        ("壹亿贰仟万元", "1.5亿元", True),
+        ("二十四个月", "24个月", False),
+        ("二十四个月", "三十六个月", True),
+    ]
+    for source, answer, should_warn in cases:
+        result = audit_answer(
+            "合同里的数字",
+            f"{answer}。依据：资料1",
+            _cites((1, "合同")),
+            [(_doc(1, "合同"), 0.9, source)],
+        )
+        codes = _codes(result)
+        assert "audit_failed" not in codes, (source, answer, result)
+        warned = "unsupported_fact" in codes
+        assert warned is should_warn, (source, answer, result)
+        if should_warn:
+            assert result["status"] == "warn"
+            assert any(answer in item.get("message", "") for item in result["items"])
+
+
+def test_bad_chinese_amount_does_not_fail_audit():
+    """某一笔中文金额转失败时，只跳过这一笔，整次自检仍完成。"""
+
+    result = audit_answer(
+        "质保期多久",
+        "质保期为 12 个月。亿元。依据：资料1",
+        _cites((1, "协议A")),
+        [(_doc(1, "协议A"), 0.9, "质保期为 12 个月。")],
+    )
+    assert "audit_failed" not in _codes(result)
+    assert result["status"] == "ok"
+
+
 def test_asset_image_not_flagged():
     result = audit_answer(
         "给我图",

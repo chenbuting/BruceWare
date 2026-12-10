@@ -8,7 +8,11 @@ from app.kb.models import KbDocument, KbFolder
 
 
 def search_terms(question: str) -> list[str]:
-    """问句拆成检索词：连续中文、英文数字。"""
+    """问句拆成检索词：连续中文、英文数字。
+
+    超过 24 个时按从短到长留。整段问话最长，不占名额。
+    顺序按字数和文字排死，同一句话每次留下的词相同。
+    """
 
     cleaned = question.strip().lower()
     if not cleaned:
@@ -17,7 +21,9 @@ def search_terms(question: str) -> list[str]:
     for segment in re.findall(r"[\u4e00-\u9fff]{3,}", cleaned):
         for index in range(len(segment) - 1):
             terms.add(segment[index : index + 2])
-    return [term for term in terms if len(term) >= 2][:24]
+    picked = [term for term in terms if len(term) >= 2]
+    picked.sort(key=lambda item: (len(item), item))
+    return picked[:24]
 
 
 def folder_scope(folders: list[KbFolder], folder_id: int | None) -> set[int] | None:

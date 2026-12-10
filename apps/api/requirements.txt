@@ -16,3 +16,4 @@ Pillow>=12.2.0
 paramiko==3.5.1
 rapidocr-onnxruntime>=1.4.4
 pymilvus>=2.4.4
+cn2an==0.5.24

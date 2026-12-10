@@ -9,6 +9,8 @@ import re
 import time
 from decimal import Decimal, InvalidOperation
 
+import cn2an
+
 from app.kb.prompt_guard import external_image_urls, instruction_hits
 
 _MAX_ITEMS = 12
@@ -60,6 +62,11 @@ _DURATION = re.compile(r"(\d+(?:\.\d+)?)\s*(个月|年|天|日|份|项|次|页)"
 _ID_TOKEN = re.compile(r"(?<![A-Za-z0-9])[A-Za-z0-9][A-Za-z0-9\-_]{5,}(?![A-Za-z0-9])")
 _QUOTE = re.compile(r"[“\"「]([^”\"」]{4,60})[”\"」]")
 _CITED = re.compile(r"资料\s*(\d+)")
+# 只用来圈出中文数字。壹等于几不写在这里，交给 cn2an。
+_CN_NUM = r"[零〇一二三四五六七八九十百千万亿两兩壹贰貳叁參肆伍陆陸柒捌玖拾佰仟萬]+"
+_CN_PERCENT = re.compile(rf"百分之({_CN_NUM})")
+_CN_AMOUNT = re.compile(rf"({_CN_NUM})元")
+_CN_MONTHS = re.compile(rf"({_CN_NUM})个月")
 
 
 def audit_answer(
@@ -355,6 +362,9 @@ def _extract_facts(text: str) -> list[dict]:
             continue
         push("duration", f"D:{value.normalize():f}{match.group(2)}", match.group(0))
     mask(_DURATION)
+    _push_chinese_facts(work, push)
+    for pattern in (_CN_PERCENT, _CN_AMOUNT, _CN_MONTHS):
+        mask(pattern)
     for match in _ID_TOKEN.finditer(work):
         token = match.group(0)
         if not any(ch.isdigit() for ch in token):
@@ -369,6 +379,41 @@ def _extract_facts(text: str) -> list[dict]:
             push("quote", _norm(quote), quote)
 
     return facts
+
+
+def _cn_to_decimal(text: str) -> Decimal | None:
+    """把圈出来的中文数字交给库。这一笔转失败就跳过，不让整次自检失败。"""
+
+    try:
+        raw = cn2an.cn2an(text, "smart")
+    except Exception:
+        return None
+    try:
+        return Decimal(str(raw))
+    except InvalidOperation:
+        return None
+
+
+def _push_chinese_facts(work: str, push) -> None:
+    """中文数字收成和阿拉伯数字同一套标准值。万、亿留在数字里，金额单位用元。"""
+
+    for match in _CN_PERCENT.finditer(work):
+        value = _cn_to_decimal(match.group(1))
+        if value is None:
+            continue
+        push("percent", f"{value.normalize():f}%", match.group(0))
+    for match in _CN_AMOUNT.finditer(work):
+        value = _cn_to_decimal(match.group(1))
+        if value is None:
+            continue
+        canon = _amount_canon(str(value), "元")
+        if canon:
+            push("amount", canon, match.group(0))
+    for match in _CN_MONTHS.finditer(work):
+        value = _cn_to_decimal(match.group(1))
+        if value is None:
+            continue
+        push("duration", f"D:{value.normalize():f}个月", match.group(0))
 
 
 def _amount_canon(number: str, unit: str) -> str:
