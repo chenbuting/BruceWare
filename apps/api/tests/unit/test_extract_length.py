@@ -32,6 +32,17 @@ def test_original_length_is_before_cut_and_collapse():
     assert len(shown) == 20
 
 
+def test_sheet_limit_cuts_a_small_table():
+    """表格只用两行，字数上限单独设小，避免先被行数卡住。"""
+
+    cell = "甲" * 80
+    raw = f"名称,金额\n合同,{cell}\n".encode("utf-8")
+    stats: dict = {}
+    text = extract_search_text("a.csv", raw, sheet_limit=20, sheet_rows=10, stats=stats)
+    assert stats["original"] > 20
+    assert len(text) <= 20
+
+
 def _main() -> int:
     failures = 0
     for name, func in sorted(globals().items()):

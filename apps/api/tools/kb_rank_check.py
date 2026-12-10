@@ -71,6 +71,23 @@ def rank_fts(db, lib, rows, question):
     return scored
 
 
+def _top_ids(scored, count: int = 5) -> list[int]:
+    """前几名的资料 id。不够 5 份就有几份记几份。"""
+
+    return [row.id for row, _score in scored[:count]]
+
+
+def _print_top5(label: str, item: dict, prev: dict, key: str, titles: dict[int, str]) -> int:
+    """旧基线没有前五名时跳过，避免第一次对比报错。打印用资料名。"""
+
+    if key not in prev or prev[key] == item[key]:
+        return 0
+    old = "、".join(titles.get(doc_id, str(doc_id)) for doc_id in prev[key])
+    new = "、".join(titles.get(doc_id, str(doc_id)) for doc_id in item[key])
+    print(f"  {label} {item['q'][:18]:<20} {old} -> {new}")
+    return 1
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--json", action="store_true")
@@ -94,9 +111,11 @@ def main() -> int:
                         "expect": expect,
                         "note": note,
                         "per_doc_top": per[0][0].id,
+                        "per_doc_top5": _top_ids(per),
                         "per_doc_hit": per[0][0].id == expect,
                         "per_doc_gap": round(per[0][1] - per[1][1], 4) if len(per) > 1 else 0.0,
                         "fts_top": fts[0][0].id,
+                        "fts_top5": _top_ids(fts),
                         "fts_hit": fts[0][0].id == expect,
                         "fts_gap": round(fts[0][1] - fts[1][1], 4) if len(fts) > 1 else 0.0,
                     }
@@ -208,6 +227,8 @@ def main() -> int:
                     f"  全文 {item['q'][:22]:<24} {titles[prev['fts_top']]} -> {titles[item['fts_top']]}"
                     f"  {'对了' if item['fts_hit'] else '错了'}"
                 )
+            changed += _print_top5("逐篇前五", item, prev, "per_doc_top5", titles)
+            changed += _print_top5("全文前五", item, prev, "fts_top5", titles)
         if not changed:
             print("  排序没有变化")
     return 0
