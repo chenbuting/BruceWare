@@ -681,9 +681,9 @@ function evidenceHint(mode: "" | KbEvidenceMode, libraryMode: KbEvidenceMode = "
     return `出处规则跟库走，当前是${evidenceLabel(libraryMode)}。`;
   }
   if (mode === "loose") {
-    return "宽松：可以【推断】，须核对原文。【确凿】绿、【推断】黄、【缺失】红、【冲突】紫。";
+    return "宽松：可以【推断】，须核对原文。【确凿】绿、【推断】黄、【不完整】橙、【缺失】红、【冲突】紫。";
   }
-  return "严格：只标【确凿】或【缺失】，不推断。【确凿】绿、【缺失】红、【冲突】紫。";
+  return "严格：不推断。【确凿】绿、【不完整】橙、【缺失】红、【冲突】紫。";
 }
 
 /** 知识库：整理资料，并按当前库提问 */

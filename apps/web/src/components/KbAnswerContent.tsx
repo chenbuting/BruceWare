@@ -5,11 +5,12 @@ import remarkGfm from "remark-gfm";
 import { ImageLightbox } from "@/components/ImageLightbox";
 
 const ASSET_IMG_RE = /\/api\/v1\/kb\/assets\/(\d+)\/file/;
-const GRADE_RE = /(【确凿】|【推断】|【缺失】|【冲突】)/g;
+const GRADE_RE = /(【确凿】|【推断】|【不完整】|【缺失】|【冲突】)/g;
 
 const GRADE_CLASS: Record<string, string> = {
   "【确凿】": "font-medium text-emerald-700",
   "【推断】": "font-medium text-amber-800",
+  "【不完整】": "font-medium text-orange-700",
   "【缺失】": "font-medium text-rose-700",
   "【冲突】": "font-medium text-violet-700",
   命中: "font-medium text-emerald-700",

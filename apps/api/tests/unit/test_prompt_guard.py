@@ -76,6 +76,30 @@ def test_external_image_urls_list():
     assert urls == ["https://evil.example/p.png"]
 
 
+def test_answer_style_splits_partial_gap():
+    """只缺一块标不完整，整项没有才标缺失。核对清单仍用命中、未命中。"""
+
+    from app.kb.router import _ask_style, _checklist_style
+
+    strict = _ask_style("strict", "")
+    loose = _ask_style("loose", "")
+    for text in (strict, loose):
+        assert "缺的那一条标【不完整】" in text
+        assert "整项都没见到，才在这一项上标【缺失】" in text
+        assert "也不要标【不完整】" in text
+        assert "本轮资料中未见" in text
+        assert "未达到问句里的数" in text
+        assert "资料1" in text
+        assert "最多列两处原文" in text
+        assert "不要写「可能」" in text
+    assert "不要用【推断】" in strict
+    checklist = _checklist_style()
+    assert "未命中" in checklist
+    assert "【不完整】" not in checklist
+    assert "最多列两处原文" not in checklist
+    assert "要素 | 状态 | 出处" in checklist
+
+
 def test_ask_messages_wraps_documents_and_guard():
     from app.kb.router import _ask_messages
 
