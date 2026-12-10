@@ -1,4 +1,4 @@
-"""备份往返。只核对现在会留下什么、会丢掉什么，不改备份。
+"""备份往返。覆盖导入后，清洗正文和索引状态还在。
 
 单独运行：python tests/unit/test_backup_roundtrip.py
 """
@@ -37,7 +37,12 @@ def _sample(db):
         file_name="a.txt",
         search_text="检索正文",
         clean_text="清洗正文",
-        original_chars=12345,
+        clean_edited=1,
+        index_state="vector_ready",
+        chunk_count=2,
+        indexed_chars=800,
+        total_chars=50000,
+        original_chars=50000,
     )
     db.add(doc)
     db.flush()
@@ -54,15 +59,12 @@ def _sample(db):
     return dump_kb(db)
 
 
-def test_replace_keeps_text_and_embedding_but_drops_clean_fields():
-    """覆盖导入后标题、正文、向量文字还在。清洗正文和截断前字数不在导出清单里，导回来是空的。"""
+def test_replace_keeps_clean_fields():
+    """覆盖导入后，清洗正文、手改标记和索引状态还在。"""
 
     folder, db = _fresh()
     try:
         payload = _sample(db)
-        saved = payload["kb_documents"][0]
-        assert "clean_text" not in saved
-        assert "original_chars" not in saved
         insert_kb_replace(db, payload)
         db.flush()
         doc = db.scalars(select(KbDocument)).one()
@@ -70,8 +72,13 @@ def test_replace_keeps_text_and_embedding_but_drops_clean_fields():
         assert doc.title == "合同"
         assert doc.search_text == "检索正文"
         assert chunk.embedding == "QUJDRA=="
-        assert doc.clean_text == ""
-        assert int(doc.original_chars or 0) == 0
+        assert doc.clean_text == "清洗正文"
+        assert int(doc.clean_edited or 0) == 1
+        assert doc.index_state == "vector_ready"
+        assert int(doc.chunk_count or 0) == 2
+        assert int(doc.indexed_chars or 0) == 800
+        assert int(doc.total_chars or 0) == 50000
+        assert int(doc.original_chars or 0) == 50000
     finally:
         db.close()
         dispose_database()
@@ -93,9 +100,12 @@ def test_merge_also_brings_chunks():
     try:
         insert_kb_merge(db, payload)
         db.flush()
+        doc = db.scalars(select(KbDocument)).one()
         chunk = db.scalars(select(KbChunk)).one()
         assert chunk.text == "第一段"
         assert chunk.embedding == "QUJDRA=="
+        assert doc.clean_text == "清洗正文"
+        assert doc.index_state == "vector_ready"
     finally:
         db.close()
         dispose_database()
