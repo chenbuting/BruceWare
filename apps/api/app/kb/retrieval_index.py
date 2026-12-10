@@ -14,8 +14,8 @@ from app.kb.models import KbDocument
 from app.kb.search import search_terms
 
 _TABLE = "kb_docs_fts"
-# 100 份资料时，FTS5 中位约 98 毫秒，逐篇打分约 30 毫秒。
-# 按这个比例，大约 300 份以后 FTS 才可能更快。不到这个数就退回逐篇。
+# 不满 300 份仍走逐篇打分。固定问句里，全文索引比逐篇少对一句，目录会压过真合同。
+# 门槛先留着，不是因为全文索引更慢。299 份和 300 份走的路不一样。
 _FTS_MIN_DOCS = 300
 
 

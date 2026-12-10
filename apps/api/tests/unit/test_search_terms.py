@@ -27,6 +27,27 @@ def test_long_question_keeps_short_terms_in_a_fixed_order():
     assert "我们公司去年在上海和北京做的三个市政道路工程项目" not in first
 
 
+def test_sort_key_is_pinned():
+    """钉的是排序规则：先短后长，一样长再按文字排。不是在测每次运行都一样。"""
+
+    assert search_terms("履约保证金和质保期分别是多少") == [
+        "保期",
+        "保证",
+        "分别",
+        "别是",
+        "和质",
+        "多少",
+        "履约",
+        "是多",
+        "期分",
+        "约保",
+        "证金",
+        "质保",
+        "金和",
+        "履约保证金和质保期分别是多少",
+    ]
+
+
 def test_short_question_keeps_every_term():
     """不超过 24 个词时，一个都不丢，只是顺序固定。"""
 
