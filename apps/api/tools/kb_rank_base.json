@@ -1,0 +1,123 @@
+[
+ {
+  "q": "市政道路合同的履约保证金退还比例是多少",
+  "expect": 1,
+  "note": "散文真答案 vs 目录词表",
+  "per_doc_top": 1,
+  "per_doc_hit": true,
+  "per_doc_gap": 0.4737,
+  "fts_top": 2,
+  "fts_hit": false,
+  "fts_gap": 0.03
+ },
+ {
+  "q": "这个项目缺陷责任期是几年",
+  "expect": 1,
+  "note": "真答案与同类合同的数字要分开",
+  "per_doc_top": 2,
+  "per_doc_hit": false,
+  "per_doc_gap": 0.1667,
+  "fts_top": 2,
+  "fts_hit": false,
+  "fts_gap": 0.03
+ },
+ {
+  "q": "服务器采购的内存和硬盘容量各是多少",
+  "expect": 5,
+  "note": "技术参数落在散文里",
+  "per_doc_top": 5,
+  "per_doc_hit": true,
+  "per_doc_gap": 0.7441,
+  "fts_top": 5,
+  "fts_hit": true,
+  "fts_gap": 0.03
+ },
+ {
+  "q": "设备供货周期多久",
+  "expect": 5,
+  "note": "短问句，看会不会被模板抢走",
+  "per_doc_top": 5,
+  "per_doc_hit": true,
+  "per_doc_gap": 0.525,
+  "fts_top": 5,
+  "fts_hit": true,
+  "fts_gap": 0.03
+ },
+ {
+  "q": "逾期交货违约金怎么算",
+  "expect": 5,
+  "note": "口语化问法，问句词不一定原样出现",
+  "per_doc_top": 5,
+  "per_doc_hit": true,
+  "per_doc_gap": 0.4,
+  "fts_top": 5,
+  "fts_hit": true,
+  "fts_gap": 0.03
+ },
+ {
+  "q": "安全培训一年几次",
+  "expect": 6,
+  "note": "数字写在中文字句里",
+  "per_doc_top": 6,
+  "per_doc_hit": true,
+  "per_doc_gap": 0.4,
+  "fts_top": 6,
+  "fts_hit": true,
+  "fts_gap": 0.03
+ },
+ {
+  "q": "安全台账由谁保管",
+  "expect": 6,
+  "note": "人物+动作，关键词弱",
+  "per_doc_top": 6,
+  "per_doc_hit": true,
+  "per_doc_gap": 0.65,
+  "fts_top": 6,
+  "fts_hit": true,
+  "fts_gap": 0.03
+ },
+ {
+  "q": "一线城市住宿费上限是多少",
+  "expect": 7,
+  "note": "表格化条款",
+  "per_doc_top": 7,
+  "per_doc_hit": true,
+  "per_doc_gap": 0.3333,
+  "fts_top": 7,
+  "fts_hit": true,
+  "fts_gap": 0.03
+ },
+ {
+  "q": "设备验收需要几个部门参加",
+  "expect": 8,
+  "note": "问部门数量",
+  "per_doc_top": 8,
+  "per_doc_hit": true,
+  "per_doc_gap": 0.3333,
+  "fts_top": 8,
+  "fts_hit": true,
+  "fts_gap": 0.03
+ },
+ {
+  "q": "质保期内维修多久响应",
+  "expect": 8,
+  "note": "同义替换：报修→维修",
+  "per_doc_top": 8,
+  "per_doc_hit": true,
+  "per_doc_gap": 0.2,
+  "fts_top": 8,
+  "fts_hit": true,
+  "fts_gap": 0.03
+ },
+ {
+  "q": "2024年管网改造的履约保证金比例",
+  "expect": 3,
+  "note": "必须选中 B 不是 A，考同类区分",
+  "per_doc_top": 3,
+  "per_doc_hit": true,
+  "per_doc_gap": 0.6429,
+  "fts_top": 3,
+  "fts_hit": true,
+  "fts_gap": 0.03
+ }
+]
