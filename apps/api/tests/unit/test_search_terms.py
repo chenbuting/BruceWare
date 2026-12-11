@@ -1,4 +1,4 @@
-"""检索词顺序测试。不依赖数据库。
+"""检索词顺序、补资料用词的测试。不依赖数据库。
 
 单独运行：python tests/unit/test_search_terms.py
 """
@@ -12,7 +12,7 @@ _API_ROOT = Path(__file__).resolve().parents[2]
 if str(_API_ROOT) not in sys.path:
     sys.path.insert(0, str(_API_ROOT))
 
-from app.kb.search import search_terms  # noqa: E402
+from app.kb.search import _term_in_blob, focus_terms, search_terms  # noqa: E402
 
 _LONG = "我们公司去年在上海和北京做的三个市政道路工程项目，投标保证金和履约保证金的退还比例分别是多少"
 
@@ -55,6 +55,25 @@ def test_short_question_keeps_every_term():
     assert terms == search_terms("履约保证金")
     assert "履约保证金" in terms
     assert len(terms) < 24
+
+
+def test_whole_term_must_appear():
+    """只碰上其中三个字不算盖住。整词在才算。"""
+
+    assert _term_in_blob("联合体", "联合体 V 联系人")
+    assert not _term_in_blob("联合体投", "联合体 V 联系人")
+    assert _term_in_blob("联合体投", "7、联合体投标")
+    assert _term_in_blob("联合体投标", "7、联合体投标")
+
+
+def test_focus_terms_keeps_words_from_the_tail():
+    """问句后面的词也留下，不再只留开头 16 个。"""
+
+    question = "安徽金鸿关于下面的资质符合吗。本次采购不接受联合体投标。"
+    terms = focus_terms(question)
+    assert len(terms) > 16
+    assert "联合体投" in terms
+    assert terms == focus_terms(question)
 
 
 def _main() -> int:

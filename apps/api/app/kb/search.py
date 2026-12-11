@@ -183,7 +183,10 @@ _FOCUS_SKIP = {
 
 
 def focus_terms(question: str) -> list[str]:
-    """问句里比较实的词，用来看检索有没有盖住。不用二字切片，避免乱补。"""
+    """问句里比较实的词，用来看检索有没有盖住。不用二字切片，避免乱补。
+
+    整句都留下。只留开头十几个词时，写在后面的说法进不了补资料。
+    """
 
     cleaned = question.strip().lower()
     if not cleaned:
@@ -204,17 +207,13 @@ def focus_terms(question: str) -> list[str]:
                 piece = token[index : index + 4]
                 if piece not in _FOCUS_SKIP and piece not in terms:
                     terms.append(piece)
-    return terms[:16]
+    return terms
 
 
 def _term_in_blob(term: str, blob: str) -> bool:
-    if term in blob:
-        return True
-    if len(term) >= 3:
-        for index in range(len(term) - 2):
-            if term[index : index + 3] in blob:
-                return True
-    return False
+    """整词都在才算盖住。只碰上其中三个字不算。"""
+
+    return term in blob
 
 
 def uncovered_terms(question: str, blobs: list[str]) -> list[str]:
