@@ -2054,6 +2054,8 @@ def _prepare_ask(library_id: int, body: AskIn, db):
                 "score": round(score, 3),
                 "images": [],
                 "score_bars": score_bars.get(row.id, []),
+                # 和交给模型的是同一段原文，出处栏用来对照，不另截一版。
+                "snippet": (snippet or "").strip(),
             }
         )
         title = neutralize(row.title or row.file_name)
@@ -2239,7 +2241,17 @@ def _stream_ask(prep: dict, library_id: int, session_id: int | None, request: Re
     yield _sse(
         {
             "type": "start",
-            "citations": [{"id": hit["id"], "title": hit["title"], "score": hit["score"], "images": []} for hit in prep["citations"]],
+            "citations": [
+                {
+                    "id": hit["id"],
+                    "title": hit["title"],
+                    "score": hit["score"],
+                    "images": [],
+                    "snippet": hit.get("snippet") or "",
+                    "score_bars": hit.get("score_bars") or [],
+                }
+                for hit in prep["citations"]
+            ],
             "used_vector": prep["used_vector"],
             "ask_kind": prep["ask_kind"],
             "evidence_mode": prep["mode"],

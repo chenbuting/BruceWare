@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, File, FileText, Folder, Image as ImageIcon } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, ExternalLink, File, FileSpreadsheet, FileText, Folder, Image as ImageIcon, Minus, Quote, Scissors } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { useLocation } from "react-router-dom";
 
@@ -65,6 +65,24 @@ function docIcon(item: KbDocument) {
   if (item.preview === "image") return { Icon: ImageIcon, color: "text-sky-500" };
   if (item.preview === "pdf" || item.preview === "text") return { Icon: FileText, color: "text-slate-500" };
   return { Icon: File, color: "text-[var(--muted)]" };
+}
+
+/** 出处标题按文件名选图标。对不上就用普通文件。 */
+function sourceFileIcon(title: string) {
+  const name = title.toLowerCase();
+  if (/\.(png|jpe?g|gif|webp|bmp)$/.test(name)) return ImageIcon;
+  if (/\.(xls|xlsx|csv)$/.test(name)) return FileSpreadsheet;
+  return FileText;
+}
+
+/** 出处卡片左上角的文件图标。 */
+function SourceFileMark({ title }: { title: string }) {
+  const Icon = sourceFileIcon(title);
+  return (
+    <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center border border-[var(--line)] bg-[var(--bg)] text-[var(--ok)]">
+      <Icon className="h-3.5 w-3.5" aria-hidden />
+    </span>
+  );
 }
 
 function childFolders(items: KbFolder[], parentId: number | null) {
@@ -303,97 +321,254 @@ function sourceFence(gaps: number[]) {
   return high + 1.5 * (high - low);
 }
 
-/** 出处上的落差图。深色点是留下的段，最大落差标在曲线上。 */
-function SourceScoreChart({ bars }: { bars: KbScoreBar[] }) {
+/** 说明里的图号。有「第2页图3」时，取最后那个数，和后端一致。 */
+function pictureFigureNo(alt: string) {
+  const found = alt.match(/\d+/g);
+  if (!found?.length) return "";
+  return String(Number(found[found.length - 1]));
+}
+
+/** 按段落里的图号，对上这份文件里的图。 */
+function picturesForFigures(figures: string[], images: { id: number; alt: string; url: string }[]) {
+  const wanted = new Set(figures.map((item) => String(Number(item))));
+  if (!wanted.size) return [];
+  const matched = images.filter((img) => wanted.has(pictureFigureNo(img.alt || "")));
+  matched.sort((a, b) => Number(pictureFigureNo(a.alt)) - Number(pictureFigureNo(b.alt)));
+  return matched;
+}
+
+/** 本轮几份资料的相关度，横条一眼能比出高低。 */
+function SourceCompare({ hits }: { hits: { title: string; score: number }[] }) {
+  const top = Math.max(...hits.map((hit) => hit.score), 0.001);
+  return (
+    <div className="mb-4 border border-[var(--line)] bg-[var(--bg)] px-3 py-2.5">
+      <p className="text-[12px] font-medium">这几份有多接近</p>
+      <ul className="mt-2 space-y-2">
+        {hits.map((hit, index) => (
+          <li key={`${hit.title}-${index}`} className="grid grid-cols-[3.2rem_minmax(0,1fr)_2.6rem] items-center gap-2">
+            <span className="text-[11px] text-[var(--muted)]">资料{index + 1}</span>
+            <span className="block h-2.5 bg-[var(--paper)]" title={hit.title}>
+              <span className="block h-2.5 bg-[var(--ok)]" style={{ width: `${Math.max(6, Math.round((hit.score / top) * 100))}%` }} />
+            </span>
+            <span className="text-right text-[11px] tabular-nums">{Math.round(hit.score * 100)}%</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** 用到的原文。短的直接展开，长的先收成几行，避免把下面的段落挤下去。 */
+function SourceSnippet({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  const long = text.replace(/\s/g, "").length > 120;
+  return (
+    <div className="mt-3">
+      <p className="flex items-center gap-1 text-[11px] font-medium">
+        <Quote className="h-3.5 w-3.5 text-[var(--ok)]" aria-hidden />
+        用到的原文
+      </p>
+      <div className={`mt-1 overflow-auto whitespace-pre-wrap border border-[var(--line)] bg-[var(--bg)] px-2.5 py-2 text-[12.5px] leading-6 ${open || !long ? "max-h-72" : "max-h-24"}`}>
+        {text}
+      </div>
+      {long ? (
+        <button type="button" className="mt-1 text-[11px] text-[var(--muted)] underline" onClick={() => setOpen((value) => !value)}>
+          {open ? "收起原文" : "展开原文"}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+/** 出处里的图。点图片放大，不打开文件。 */
+function SourcePictures({ images }: { images: { id: number; alt: string; url: string }[] }) {
+  const [zoom, setZoom] = useState<number | null>(null);
+  const items = images.map((img) => ({ src: img.url || kbAssetFileUrl(img.id), alt: img.alt || "图" }));
+  return (
+    <>
+      <div className="mt-2 flex gap-2 overflow-x-auto pb-1">
+        {images.map((img, index) => (
+          <button key={img.id} type="button" title="点图放大" className="w-24 shrink-0 text-left" onClick={() => setZoom(index)}>
+            <img src={items[index].src} alt={img.alt} className="h-20 w-24 cursor-zoom-in border border-[var(--line)] bg-[var(--bg)] object-contain" />
+            <span className="mt-0.5 block truncate text-[10px] text-[var(--muted)]">{img.alt || "图"}</span>
+          </button>
+        ))}
+      </div>
+      {zoom != null ? (
+        <ImageLightbox items={items} index={zoom} onClose={() => setZoom(null)} onIndex={setZoom} />
+      ) : null}
+    </>
+  );
+}
+
+/** 一份资料里各段的取舍。柱子是分数，勾是留给模型的。点一段或一根柱子弹出原文。 */
+function SourceSegments({
+  bars,
+  title,
+  docId,
+  images = [],
+}: {
+  bars: KbScoreBar[];
+  title: string;
+  docId: number;
+  images?: { id: number; alt: string; url: string }[];
+}) {
+  const [open, setOpen] = useState<KbScoreBar | null>(null);
+  const [zoom, setZoom] = useState<number | null>(null);
+  const [showAll, setShowAll] = useState(false);
+  // 整份文件的图。回答里往往只附几张，段落弹框按图号再对一次。
+  const [docPictures, setDocPictures] = useState<{ id: number; alt: string; url: string }[] | null>(null);
+  const [pictureNote, setPictureNote] = useState("");
   const gaps = bars.slice(0, -1).map((bar, index) => bar.score - bars[index + 1].score);
   const biggest = gaps.length ? Math.max(...gaps) : 0;
   const rest = gaps.reduce((sum, gap) => sum + gap, 0) - biggest;
   const fence = sourceFence(gaps);
   const cutAt = gaps.findIndex((gap) => gap > fence && gap > rest);
   const keptCount = bars.filter((bar) => bar.kept).length;
-  const topScore = bars[0]?.score || 0;
-  const lowScore = bars[bars.length - 1]?.score || topScore;
-  const span = Math.max(topScore - lowScore, 0.001);
-  const width = 320;
-  const height = 78;
-  const padX = 10;
-  const padY = 12;
-  const xAt = (index: number) => padX + (index * (width - padX * 2)) / Math.max(bars.length - 1, 1);
-  const yAt = (score: number) => padY + (1 - (score - lowScore) / span) * (height - padY * 2);
-  const line = bars.map((bar, index) => `${xAt(index)},${yAt(bar.score)}`).join(" ");
-  const biggestAt = gaps.indexOf(biggest);
+  const droppedCount = bars.length - keptCount;
+  const textCount = bars.filter((bar) => !bar.figures.length).length;
+  const topScore = bars[0]?.score || 0.001;
+  const shown = showAll ? bars : bars.slice(0, 4);
+  const hidden = bars.length - shown.length;
+  const citedPictures = open ? picturesForFigures(open.figures, images) : [];
+  const docMatched = open && docPictures ? picturesForFigures(open.figures, docPictures) : [];
+  const openPictures = docMatched.length ? docMatched : citedPictures;
+  const openItems = openPictures.map((img) => ({ src: img.url || kbAssetFileUrl(img.id), alt: img.alt || "图" }));
+
+  useEffect(() => {
+    if (!open?.figures.length || docPictures || !docId) return;
+    let stop = false;
+    setPictureNote("正在找这段的图…");
+    fetchKbDocumentAssets(docId)
+      .then((data) => {
+        if (stop) return;
+        setDocPictures(data.items || []);
+        setPictureNote("");
+      })
+      .catch(() => {
+        if (stop) return;
+        setDocPictures([]);
+        setPictureNote("");
+      });
+    return () => {
+      stop = true;
+    };
+  }, [open, docId, docPictures]);
+  const openChars = (open?.body || open?.text || "").replace(/\s/g, "").length;
 
   return (
-    <div className="mt-2 border border-[var(--line)] bg-[var(--bg)] px-2 py-2">
-      <div className="flex items-baseline justify-between gap-2">
-        <p className="text-[11px] font-medium">落差断崖</p>
-        <p className="text-[10px] text-[var(--muted)]">
-          留下 {keptCount}/{bars.length}
-          {cutAt >= 0 ? " · 已切开" : " · 未切开"}
-        </p>
+    <div className="mt-3">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--muted)]">
+        <span className="inline-flex items-center gap-1">
+          <Check className="h-3.5 w-3.5 text-[var(--ok)]" aria-hidden />
+          留下 {keptCount} 段
+        </span>
+        <span>丢掉 {droppedCount} 段</span>
+        <span>文字 {textCount} · 带图 {bars.length - textCount}</span>
+        <span>{cutAt >= 0 ? "已切开" : "没有明显断崖"}</span>
       </div>
-      <div className="mt-1 grid grid-cols-3 gap-2 text-[10px]">
-        <p>
-          <span className="block text-[var(--muted)]">最高</span>
-          <span className="font-medium tabular-nums">{sourceScoreText(topScore)}</span>
-        </p>
-        <p>
-          <span className="block text-[var(--muted)]">断崖线</span>
-          <span className="font-medium tabular-nums">{sourceScoreText(fence)}</span>
-        </p>
-        <p>
-          <span className="block text-[var(--muted)]">最大落差</span>
-          <span className="font-medium tabular-nums">{sourceScoreText(biggest)}</span>
-        </p>
-      </div>
-      <svg viewBox={`0 0 ${width} ${height}`} className="mt-1 h-[78px] w-full" role="img" aria-label="各段分数从高到低，深色是留下的">
-        <polyline points={line} fill="none" stroke="var(--line)" strokeWidth="1.5" />
-        {biggestAt >= 0 ? (
-          <line
-            x1={(xAt(biggestAt) + xAt(biggestAt + 1)) / 2}
-            x2={(xAt(biggestAt) + xAt(biggestAt + 1)) / 2}
-            y1={yAt(bars[biggestAt].score)}
-            y2={yAt(bars[biggestAt + 1].score)}
-            stroke={cutAt === biggestAt ? "var(--err)" : "var(--muted)"}
-            strokeWidth="1"
-            strokeDasharray="2 2"
-          />
-        ) : null}
-        {bars.map((bar, index) => (
-          <circle
-            key={`${bar.index}-${index}`}
-            cx={xAt(index)}
-            cy={yAt(bar.score)}
-            r={bar.kept ? 3.2 : 2.4}
-            fill={bar.kept ? "var(--ok)" : "var(--paper)"}
-            stroke={bar.kept ? "var(--ok)" : "var(--muted)"}
-            strokeWidth="1"
+      <div className="mt-2 flex h-16 items-end gap-1 border-b border-[var(--line)]" aria-label="各段分数，点一根看原文">
+        {bars.map((bar, barIndex) => (
+          <button
+            key={`bar-${bar.index}-${barIndex}`}
+            type="button"
+            title={`第 ${bar.index + 1} 段 · ${sourceScoreText(bar.score)} · 点开看原文`}
+            className={`min-w-[6px] flex-1 ${bar.kept ? "bg-[var(--ok)]" : "bg-[var(--line)]"} ${cutAt === barIndex ? "ring-1 ring-[var(--err)]" : ""}`}
+            style={{ height: `${Math.max(18, Math.round((bar.score / topScore) * 100))}%` }}
+            onClick={() => setOpen(bar)}
           />
         ))}
-      </svg>
-      <div className="mt-1 flex items-center gap-1.5 text-[10px] text-[var(--muted)]">
-        <span className="w-16 shrink-0">图号</span>
-        <span className="min-w-0 flex-1">相对最高分</span>
-        <span className="w-8 shrink-0 text-right">分数</span>
-        <span className="w-8 shrink-0 text-right">落差</span>
       </div>
-      {bars.map((bar, barIndex) => {
-        const top = Math.max(topScore, 0.001);
-        const barWidth = Math.max(4, Math.round((bar.score / top) * 100));
-        const next = bars[barIndex + 1];
-        const gap = next ? sourceScoreText(bar.score - next.score) : "—";
-        const label = bar.figures.length ? `图${bar.figures.join("、")}` : "文字";
-        return (
-          <div key={`${bar.index}-${barIndex}`} className="mt-1 flex items-center gap-1.5 text-[10px]" title={bar.kept ? "这次留下" : "这次没留"}>
-            <span className="w-16 shrink-0 truncate text-[var(--muted)]">{label}</span>
-            <span className="h-1.5 min-w-0 flex-1 bg-[var(--paper)]">
-              <span className="block h-full" style={{ width: `${barWidth}%`, background: bar.kept ? "var(--ok)" : "var(--line)" }} />
-            </span>
-            <span className="w-8 shrink-0 text-right tabular-nums text-[var(--muted)]">{sourceScoreText(bar.score)}</span>
-            <span className="w-8 shrink-0 text-right tabular-nums text-[var(--muted)]">{gap}</span>
+      <p className="mt-1 text-[10.5px] text-[var(--muted)]">绿柱交给了模型，灰柱没留。点柱子或下面一行看原文。</p>
+      <ul className="mt-2 space-y-1">
+        {shown.map((bar, barIndex) => {
+          const KindIcon = bar.figures.length ? ImageIcon : FileText;
+          const shownFigures = bar.figures.slice(0, 3).join("、");
+          const kind = bar.figures.length
+            ? bar.figures.length > 3
+              ? `图${shownFigures} 等${bar.figures.length}个`
+              : `图${shownFigures}`
+            : "文字";
+          return (
+            <li key={`${bar.index}-${barIndex}`}>
+              <button
+                type="button"
+                className={`flex w-full items-center gap-1.5 border px-2 py-1 text-left text-[11px] hover:bg-[var(--bg)] ${bar.kept ? "border-[var(--ok)]" : "border-[var(--line)] text-[var(--muted)]"}`}
+                title="点开看这段原文"
+                onClick={() => setOpen(bar)}
+              >
+                {bar.kept ? <Check className="h-3.5 w-3.5 shrink-0 text-[var(--ok)]" aria-hidden /> : <Minus className="h-3.5 w-3.5 shrink-0" aria-hidden />}
+                <KindIcon className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                <span className={`min-w-0 flex-1 truncate ${bar.kept ? "font-medium text-[var(--text)]" : ""}`}>
+                  第 {bar.index + 1} 段 · {kind}
+                  {bar.text ? ` · ${bar.text}` : ""}
+                </span>
+                <span className="shrink-0 tabular-nums">{sourceScoreText(bar.score)}</span>
+              </button>
+              {cutAt === barIndex ? (
+                <p className="my-1 flex items-center gap-1 text-[11px] text-[var(--err)]">
+                  <Scissors className="h-3.5 w-3.5" aria-hidden />
+                  从这里切开，下面的段没有交给模型
+                </p>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+      {!showAll && cutAt >= shown.length ? (
+        <p className="mt-1 flex items-center gap-1 text-[11px] text-[var(--err)]">
+          <Scissors className="h-3.5 w-3.5" aria-hidden />
+          红框那根柱子后面的段，没有交给模型
+        </p>
+      ) : null}
+      {hidden > 0 || showAll ? (
+        <button type="button" className="mt-1.5 text-[11px] text-[var(--muted)] underline" onClick={() => setShowAll((value) => !value)}>
+          {showAll ? "收起段落" : `还有 ${hidden} 段`}
+        </button>
+      ) : null}
+      {open ? (
+        <Modal title={`${title} · 第 ${open.index + 1} 段`} xlarge onClose={() => setOpen(null)}>
+          <div className="grid items-start gap-4 md:grid-cols-[200px_minmax(0,1fr)]">
+            <div className="space-y-3 text-[12px] text-[var(--muted)]">
+              <p>{open.kept ? "这段交给了模型" : "这段没有交给模型"}</p>
+              <div>
+                <p className="tabular-nums">分数 {sourceScoreText(open.score)}</p>
+                <span className="mt-1 block h-2 bg-[var(--bg)]">
+                  <span className="block h-2 bg-[var(--ok)]" style={{ width: `${Math.max(6, Math.round((open.score / topScore) * 100))}%` }} />
+                </span>
+                <p className="mt-1">相当于这份最高分的 {Math.round((open.score / topScore) * 100)}%</p>
+              </div>
+              <p>{open.figures.length ? `图${open.figures.slice(0, 6).join("、")}${open.figures.length > 6 ? "…" : ""}` : "文字段"}</p>
+              <p>{openChars} 字</p>
+              {pictureNote ? <p>{pictureNote}</p> : null}
+            </div>
+            <div className="max-h-[68vh] min-h-48 overflow-auto bg-[var(--bg)]">
+              {open.figures.length ? (
+                <div className="border-b border-[var(--line)] px-4 py-3">
+                  {openPictures.length ? (
+                    <div className="flex gap-2 overflow-x-auto pb-1">
+                      {openPictures.map((img, index) => (
+                        <button key={img.id} type="button" title="点图放大" className="w-36 shrink-0 text-left" onClick={() => setZoom(index)}>
+                          <img src={openItems[index].src} alt={img.alt} className="h-36 w-36 cursor-zoom-in border border-[var(--line)] bg-[var(--paper)] object-contain" />
+                          <span className="mt-1 block truncate text-[11px] text-[var(--muted)]">{img.alt || `图${pictureFigureNo(img.alt)}`}</span>
+                        </button>
+                      ))}
+                    </div>
+                  ) : pictureNote ? (
+                    <p className="text-[12px] text-[var(--muted)]">{pictureNote}</p>
+                  ) : docPictures ? (
+                    <p className="text-[12px] text-[var(--muted)]">这段写了图号，文件里没对上图。</p>
+                  ) : null}
+                </div>
+              ) : null}
+              <div className="whitespace-pre-wrap px-4 py-3 text-[14px] leading-8">
+                {open.body || open.text || "这次记录里没有这段原文。再问一次后，点开就能看到。"}
+              </div>
+            </div>
           </div>
-        );
-      })}
+        </Modal>
+      ) : null}
+      {zoom != null ? <ImageLightbox items={openItems} index={zoom} onClose={() => setZoom(null)} onIndex={setZoom} /> : null}
     </div>
   );
 }
@@ -2172,47 +2347,53 @@ export function KbPage() {
         </main>
 
         {readerSources ? (
-          <aside className="fixed inset-y-0 right-0 z-40 flex w-full max-w-[440px] flex-col border-l border-[var(--line)] bg-[var(--paper)] shadow-xl xl:static xl:z-auto xl:w-[440px] xl:max-w-none xl:shrink-0 xl:shadow-none">
-            <div className="flex items-center justify-between gap-3 border-b border-[var(--line)] px-4 py-2">
-              <div>
+          <aside className="fixed inset-y-0 right-0 z-40 flex w-full max-w-[480px] flex-col border-l border-[var(--line)] bg-[var(--paper)] shadow-xl xl:static xl:z-auto xl:w-[480px] xl:max-w-none xl:shrink-0 xl:shadow-none">
+            <div className="flex items-center justify-between gap-3 border-b border-[var(--line)] px-4 py-3">
+              <div className="min-w-0">
                 <p className="text-[13px] font-medium">本轮出处</p>
-                <p className="max-w-[280px] truncate text-[11px] text-[var(--muted)]">{sourceTurn?.question || "这一问"}</p>
-                <p className="text-[11px] text-[var(--muted)]">{sourceHits.length} 份 · 关键词 + 向量</p>
+                <p className="max-w-[320px] truncate text-[11px] text-[var(--muted)]">{sourceTurn?.question || "这一问"}</p>
+                <p className="mt-1 text-[11px] text-[var(--muted)]">{sourceHits.length} 份 · 点图片放大，点「打开」才进文件</p>
               </div>
               <button type="button" className="text-[12px] text-[var(--muted)] hover:text-[var(--text)]" onClick={closeReader}>
                 关闭
               </button>
             </div>
-            <div className="min-h-0 flex-1 overflow-auto p-4">
+            <div className="min-h-0 flex-1 overflow-auto px-4 py-4">
               {sourceHits.length ? (
-                sourceHits.map((hit, index) => (
-                  <div key={hit.id} className="mb-3 border border-[var(--line)] bg-[var(--paper)] p-3">
-                    <div className="flex items-center gap-2">
-                      <span className="shrink-0 rounded bg-[var(--bg)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--ok)]">资料{index + 1}</span>
-                      <span className="min-w-0 truncate text-[12.5px] font-medium">{hit.title}</span>
-                      <button type="button" className="ml-auto shrink-0 text-[11.5px] text-[var(--muted)] underline hover:text-[var(--text)]" onClick={() => onOpenCitation(hit.id)}>
-                        打开卷宗
+                <>
+                  {sourceHits.length > 1 ? <SourceCompare hits={sourceHits} /> : null}
+                  {sourceHits.map((hit, index) => (
+                  <div key={hit.id} className="mb-4 border border-[var(--line)] bg-[var(--paper)] p-3">
+                    <div className="flex items-start gap-2">
+                      <SourceFileMark title={hit.title} />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <span className="shrink-0 bg-[var(--bg)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--ok)]">资料{index + 1}</span>
+                          <span className="min-w-0 truncate text-[12.5px] font-medium">{hit.title}</span>
+                        </div>
+                        <p className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--muted)]">
+                          <span className="tabular-nums">相关度 {Math.round((hit.score || 0) * 100)}%</span>
+                          {hit.snippet ? <span>原文约 {hit.snippet.replace(/\s/g, "").length} 字</span> : null}
+                          {hit.images?.length ? (
+                            <span className="inline-flex items-center gap-1">
+                              <ImageIcon className="h-3 w-3" aria-hidden />
+                              {hit.images.length} 张图
+                            </span>
+                          ) : null}
+                        </p>
+                      </div>
+                      <button type="button" className="inline-flex shrink-0 items-center gap-1 text-[11.5px] text-[var(--muted)] underline hover:text-[var(--text)]" onClick={() => onOpenCitation(hit.id)}>
+                        <ExternalLink className="h-3.5 w-3.5" aria-hidden />
+                        打开
                       </button>
                     </div>
-                    {holdSources && hit.preview ? <p className="mt-2 text-[12px] leading-5 text-[var(--muted)]">{hit.preview}</p> : null}
-                    {hit.images?.length ? (
-                      <div className="mt-2 grid grid-cols-3 gap-2">
-                        {hit.images.map((img) => (
-                          <button key={img.id} type="button" title={img.alt || "打开卷宗"} className="min-w-0 text-left" onClick={() => onOpenCitation(hit.id)}>
-                            <img
-                              src={img.url || kbAssetFileUrl(img.id)}
-                              alt={img.alt}
-                              className="h-24 w-full border border-[var(--line)] bg-[var(--bg)] object-contain"
-                            />
-                            <span className="mt-0.5 block truncate text-[10px] text-[var(--muted)]">{img.alt || "图"}</span>
-                          </button>
-                        ))}
-                      </div>
-                    ) : null}
-                    <p className="mt-1.5 text-[10.5px] text-[var(--muted)]">相关度 {Math.round((hit.score || 0) * 100)}%</p>
-                    {hit.score_bars?.length ? <SourceScoreChart bars={hit.score_bars} /> : null}
+                    {holdSources && hit.preview ? <p className="mt-2 text-[12px] leading-6 text-[var(--muted)]">{hit.preview}</p> : null}
+                    {hit.images?.length ? <SourcePictures images={hit.images} /> : null}
+                    {hit.snippet ? <SourceSnippet text={hit.snippet} /> : null}
+                    {hit.score_bars?.length ? <SourceSegments bars={hit.score_bars} title={hit.title} docId={hit.id} images={hit.images} /> : null}
                   </div>
-                ))
+                  ))}
+                </>
               ) : (
                 <p className="text-[12.5px] leading-6 text-[var(--muted)]">这一轮还没有出处。先提一个问题。</p>
               )}

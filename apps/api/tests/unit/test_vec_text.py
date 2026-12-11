@@ -13,7 +13,7 @@ _API_ROOT = Path(__file__).resolve().parents[2]
 if str(_API_ROOT) not in sys.path:
     sys.path.insert(0, str(_API_ROOT))
 
-from app.kb.vector import _dump_vec, _parse_vec  # noqa: E402
+from app.kb.vector import _bar_body, _bar_excerpt, _dump_vec, _parse_vec  # noqa: E402
 
 
 def _float32(value: float) -> float:
@@ -36,6 +36,18 @@ def test_base64_roundtrip_keeps_float32():
     text = _dump_vec(values)
     assert not text.startswith("[")
     assert _parse_vec(text) == [_float32(item) for item in values]
+
+
+def test_score_bar_excerpt_keeps_one_line():
+    """分数条旁的原文把换行收成一句，超长才截断。"""
+
+    assert _bar_excerpt("联合体投标\n不接受") == "联合体投标 不接受"
+    assert _bar_excerpt("") == ""
+    long = "合" * 100
+    assert _bar_excerpt(long).endswith("…")
+    assert len(_bar_excerpt(long)) == 81
+    assert _bar_body("第一行\n第二行") == "第一行\n第二行"
+    assert _bar_body("段" * 1300).endswith("…")
 
 
 def _main() -> int:

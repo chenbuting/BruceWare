@@ -665,6 +665,24 @@ def _sync_chunks(chunks: list[KbChunk], profile: str) -> None:
     replace_document_vectors(chunks[0].library_id, chunks[0].document_id, profile, rows)
 
 
+def _bar_excerpt(text: str, limit: int = 80) -> str:
+    """分数条旁的一句原文。换行收成空格，太长就截断。"""
+
+    flat = " ".join((text or "").split())
+    if len(flat) <= limit:
+        return flat
+    return flat[:limit].rstrip() + "…"
+
+
+def _bar_body(text: str, limit: int = 1200) -> str:
+    """弹框里看的这段原文。换行留着，过长再截断。"""
+
+    body = (text or "").strip()
+    if len(body) <= limit:
+        return body
+    return body[:limit].rstrip() + "…"
+
+
 def _bar_figures(text: str) -> list[str]:
     """这段里出现的图号。只留数字，不带正文。"""
 
@@ -685,6 +703,8 @@ def _score_bars(candidates: list[ChunkPick], selected: list[ChunkPick]) -> list[
                 "score": round(float(score), 3),
                 "kept": index in kept,
                 "figures": _bar_figures(text),
+                "text": _bar_excerpt(text),
+                "body": _bar_body(text),
             }
         )
     for index, score, text in selected:
@@ -696,6 +716,8 @@ def _score_bars(candidates: list[ChunkPick], selected: list[ChunkPick]) -> list[
                 "score": round(float(score), 3),
                 "kept": True,
                 "figures": _bar_figures(text),
+                "text": _bar_excerpt(text),
+                "body": _bar_body(text),
             }
         )
     rows.sort(key=lambda item: item["score"], reverse=True)

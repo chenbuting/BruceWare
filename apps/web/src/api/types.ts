@@ -333,6 +333,10 @@ export type KbScoreBar = {
   score: number;
   kept: boolean;
   figures: string[];
+  /** 这一段的一句原文。旧记录可能没有。 */
+  text?: string;
+  /** 弹框里看的这段原文。旧记录可能没有。 */
+  body?: string;
 };
 
 export type KbAskHit = {
@@ -343,6 +347,8 @@ export type KbAskHit = {
   preview?: string;
   image_count?: number;
   score_bars?: KbScoreBar[];
+  /** 这次交给模型的原文。旧记录可能没有。 */
+  snippet?: string;
 };
 
 export type KbAskKind = "answer" | "checklist" | "materials";
