@@ -2016,16 +2016,17 @@ def _prepare_ask(library_id: int, body: AskIn, db):
         ranked_paths.append(hybrid_rank(extra_q, rows, extra_hits, top_k=cliff_look(), kw_scores=extra_kw))
     # 没有断崖时仍留原来的 6 份。顺着关系再查不走这里。
     core = keep_by_cliff(merge_ranked(ranked_paths, chunk_best), fallback=6)
-    ranked_full = pack_ask_snippets(
+    # 只调用一次。比出后来补进来的资料，出处栏只给这些打「补充召回」。
+    core_ids = {row.id for row, _score, _pieces in core}
+    supplemented = supplement_hits(
         search_q,
-        supplement_hits(
-            search_q,
-            rows,
-            core,
-            chunk_best,
-            kw_scores=kw_scores,
-        ),
+        rows,
+        core,
+        chunk_best,
+        kw_scores=kw_scores,
     )
+    supplemented_ids = {row.id for row, _score, _pieces in supplemented if row.id not in core_ids}
+    ranked_full = pack_ask_snippets(search_q, supplemented)
     used_vector = bool(chunk_best)
     linked: set[int] = set()
     score_bars = _bars_of(chunk_best)
@@ -2056,6 +2057,10 @@ def _prepare_ask(library_id: int, body: AskIn, db):
                 "score_bars": score_bars.get(row.id, []),
                 # 和交给模型的是同一段原文，出处栏用来对照，不另截一版。
                 "snippet": (snippet or "").strip(),
+                # 总段数和截断前字数，用来写「取用 12 / 24 段」。
+                "chunk_count": int(row.chunk_count or 0),
+                "original_chars": int(row.original_chars or 0),
+                "supplemented": row.id in supplemented_ids,
             }
         )
         title = neutralize(row.title or row.file_name)
@@ -2185,7 +2190,15 @@ def _keep_used_citations(citations: list, answer: str) -> tuple[list, str]:
 
 def _finalize_llm_ask(prep: dict, answer: str) -> dict:
     answer = sanitize_answer_images(answer)
-    citations, answer = _keep_used_citations(prep["citations"], answer)
+    sent = prep["citations"]
+    citations, answer = _keep_used_citations(sent, answer)
+    kept_ids = {item["id"] for item in citations}
+    # 送进模型、但回答没引用的资料。没送进去的不会出现在这里。
+    uncited = [
+        {"id": item["id"], "title": item.get("title") or ""}
+        for item in sent
+        if item["id"] not in kept_ids
+    ]
     _fill_cited_images(citations, prep["ranked_full"], prep["note_pics"], prep["show_pics"], answer, prep["ask_kind"])
     hint = ""
     if prep["should_learn"]:
@@ -2199,6 +2212,8 @@ def _finalize_llm_ask(prep: dict, answer: str) -> dict:
         "wiki_update_hint": hint,
         "used_vector": prep["used_vector"],
         "ask_kind": prep["ask_kind"],
+        "sent_total": len(sent),
+        "uncited": uncited,
     }
     if "search_extra" in prep:
         payload["search_extra"] = prep["search_extra"]
@@ -2249,6 +2264,9 @@ def _stream_ask(prep: dict, library_id: int, session_id: int | None, request: Re
                     "images": [],
                     "snippet": hit.get("snippet") or "",
                     "score_bars": hit.get("score_bars") or [],
+                    "chunk_count": hit.get("chunk_count") or 0,
+                    "original_chars": hit.get("original_chars") or 0,
+                    "supplemented": bool(hit.get("supplemented")),
                 }
                 for hit in prep["citations"]
             ],

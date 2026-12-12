@@ -349,6 +349,12 @@ export type KbAskHit = {
   score_bars?: KbScoreBar[];
   /** 这次交给模型的原文。旧记录可能没有。 */
   snippet?: string;
+  /** 这份资料一共有几段。旧记录可能没有。 */
+  chunk_count?: number;
+  /** 截断前的原文字数。旧记录可能没有。 */
+  original_chars?: number;
+  /** 前几名没盖住，后来补进来的。 */
+  supplemented?: boolean;
 };
 
 export type KbAskKind = "answer" | "checklist" | "materials";
@@ -384,6 +390,10 @@ export type KbAskResult = {
   search_extra?: string;
   /** 拿资料图太多时先不铺图，等人点开。 */
   hold_images?: boolean;
+  /** 送给模型的资料份数。旧记录可能没有。 */
+  sent_total?: number;
+  /** 送进去了，但回答没引用。没送进去的不在这里。 */
+  uncited?: { id: number; title: string }[];
 };
 
 export type KbMindNode = { id: number; kind: string; name: string; also_names?: string; community?: number };
